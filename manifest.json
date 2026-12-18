@@ -1,0 +1,139 @@
+{
+  "manifest_version": 3,
+  "name": "MediaDownloader",
+  "version": "1.0",
+  "author": "Hydza",
+  "minimum_chrome_version": "121",
+  "default_locale": "en",
+  "description": "__MSG_description__",
+  "icons": {
+    "16": "assets/brand/icon_16.png",
+    "32": "assets/brand/icon_32.png",
+    "48": "assets/brand/icon_48.png",
+    "128": "assets/brand/icon_128.png"
+  },
+  "action": {
+    "default_title": "__MSG_openExtension__"
+  },
+  "options_page": "panel/logs.html",
+  "side_panel": {
+    "default_path": "panel/index.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "webRequest",
+    "webNavigation",
+    "scripting",
+    "storage",
+    "alarms",
+    "downloads",
+    "declarativeNetRequestWithHostAccess",
+    "offscreen",
+    "sidePanel",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://*.facebook.com/*",
+    "https://*.fbcdn.net/*",
+    "https://www.instagram.com/*",
+    "https://*.cdninstagram.com/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "commands": {
+    "download-playing": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "__MSG_downloadPlaying__"
+    }
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "fbcdn_referer",
+        "enabled": false,
+        "path": "facebook/rules/referer-rules.json"
+      }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.facebook.com/*"],
+      "js": [
+        "shared/diagnostics.js",
+        "shared/browser-language.js",
+        "shared/message-types.js",
+        "shared/site-colors.js",
+        "shared/icons.js",
+        "facebook/virtual-list.js",
+        "facebook/page-ui.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "js": [
+        "instagram/js/global/page-data.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "shared/diagnostics.js",
+        "shared/browser-language.js",
+        "shared/message-types.js",
+        "shared/site-colors.js",
+        "lib/js.cookie.min.js",
+        "instagram/js/utils.js",
+        "instagram/js/stories/story.js",
+        "instagram/js/stories/highlight-covers.js"
+      ],
+      "css": [
+        "instagram/style/base.css",
+        "instagram/style/media-panel.css",
+        "instagram/style/inline-download.css",
+        "instagram/style/settings.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "shared/icons.js",
+        "shared/button-layout.js",
+        "instagram/js/settings/download-ui-preferences.js",
+        "instagram/js/settings/settings-entry.js",
+        "instagram/js/stories/story-inline-button.js",
+        "instagram/js/post/post-action-targets.js",
+        "instagram/js/post/post-inline-button.js",
+        "instagram/js/main.js",
+        "instagram/js/panel-bridge.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "instagram/muxer/muxer-frame.html"
+      ],
+      "matches": [
+        "https://www.instagram.com/*"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; frame-src 'self'; media-src 'self' blob: https://fbcdn.net https://*.fbcdn.net"
+  }
+}

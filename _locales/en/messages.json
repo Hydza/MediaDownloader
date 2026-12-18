@@ -1,0 +1,7 @@
+{
+  "description": { "message": "Browse web images and download photos, videos, stories and reels from Facebook and Instagram." },
+  "openExtension": { "message": "Open MediaDownloader" },
+  "downloadPlaying": { "message": "Download the media playing on Facebook" },
+  "facebookItem": { "message": "1 media item on Facebook" },
+  "facebookItems": { "message": "$1 media items on Facebook" }
+}

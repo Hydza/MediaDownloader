@@ -1,0 +1,20 @@
+@font-face {
+  font-family: Manrope;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("../assets/fonts/manrope-latin.woff2") format("woff2");
+}
+
+:root {
+  --md-font: Manrope;
+  --md-radius-sm: 6px;
+  --md-radius-control: 9px;
+  --md-radius-card: 14px;
+  --md-blue: #0866ff;
+  --md-violet: #7c3aed;
+  --md-dark-canvas: #1c1c1d;
+  --md-dark-surface: #252728;
+  --md-dark-border: #484a4c;
+  --md-dark-hover: #39393b;
+  --md-dark-selected: var(--md-dark-hover);
+}

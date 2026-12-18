@@ -1,0 +1,168 @@
+.md-ig-story-inline-download,
+.md-ig-story-inline-download-all {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    color: #fff;
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    outline: none;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: opacity 120ms ease;
+}
+
+.md-ig-story-inline-download:hover,
+.md-ig-story-inline-download-all:hover {
+    opacity: .8;
+}
+
+.md-ig-story-inline-download:active,
+.md-ig-story-inline-download-all:active {
+    opacity: 0.65;
+}
+
+.md-ig-story-inline-download:focus-visible,
+.md-ig-story-inline-download-all:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+}
+
+.md-ig-story-inline-download > svg,
+.md-ig-story-inline-download-all > svg {
+    display: block;
+    flex: none;
+    width: var(--md-story-icon, 16px);
+    height: var(--md-story-icon, 16px);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.md-ig-post-inline-download,
+.md-ig-post-inline-download-all {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    padding: 8px;
+    color: rgb(var(--ig-primary-text, 24, 24, 24));
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    outline: none;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition:
+        background-color 120ms ease,
+        opacity 120ms ease;
+}
+
+.md-ig-post-inline-download:hover,
+.md-ig-post-inline-download-all:hover {
+    background-color: rgb(var(--ig-secondary-background));
+}
+
+.md-ig-post-inline-download:active,
+.md-ig-post-inline-download-all:active {
+    opacity: 0.65;
+}
+
+.md-ig-post-inline-download:focus-visible,
+.md-ig-post-inline-download-all:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.md-ig-post-inline-download > svg,
+.md-ig-post-inline-download-all > svg {
+    display: block;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+/* Match the reels action column: 24px icon slots followed by 28px of space.
+   Negative margins keep the 40px hit area without changing that rhythm. */
+.md-ig-post-inline-download-reel {
+    margin: -8px -8px 20px;
+}
+
+.md-ig-story-inline-download.md-ig-inline-downloading::before,
+.md-ig-story-inline-download-all.md-ig-inline-downloading::before {
+    content: '';
+    position: absolute;
+    bottom: 2px;
+    width: var(--md-story-icon, 16px);
+    height: 2px;
+    border-radius: 1px;
+    background: linear-gradient(to right, currentColor var(--inline-download-progress, 0%), rgb(255 255 255 / 25%) 0);
+}
+
+.md-ig-message-download {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 999999;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgb(20 20 22 / 68%);
+    color: white;
+    cursor: pointer;
+}
+.md-ig-display-container:not(.hide) ~ .md-ig-message-download { display: none; }
+.md-ig-message-download:hover { background: rgb(20 20 22 / 86%); }
+.md-ig-message-download:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.md-ig-message-download > svg { width: 18px; height: 18px; pointer-events: none; }
+
+.md-ig-message-download::before,
+.md-ig-post-inline-download::before,
+.md-ig-post-inline-download-all::before {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
+    transition: opacity 120ms ease;
+    background: conic-gradient(
+        from -90deg,
+        currentColor var(--inline-download-progress, 0%),
+        rgba(var(--ig-primary-text, 255, 255, 255), 0.25) 0
+    );
+}
+
+.md-ig-inline-downloading::before {
+    opacity: 1;
+}
+
+.md-ig-inline-downloading {
+    cursor: progress;
+}

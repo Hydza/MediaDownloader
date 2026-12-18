@@ -1,0 +1,7 @@
+{
+  "description": { "message": "Galería de imágenes web y descargas de fotos, vídeos, historias y reels de Facebook e Instagram." },
+  "openExtension": { "message": "Abrir MediaDownloader" },
+  "downloadPlaying": { "message": "Descargar el contenido en reproducción de Facebook" },
+  "facebookItem": { "message": "1 medio en Facebook" },
+  "facebookItems": { "message": "$1 medios en Facebook" }
+}

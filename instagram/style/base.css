@@ -1,0 +1,21 @@
+/* Only reset controls owned by the extension. */
+:where(.md-ig-settings-modal,.md-ig-settings-nav-item,.md-ig-display-container,.md-ig-download-button,.md-ig-group-download-media),
+:where(.md-ig-settings-modal,.md-ig-settings-nav-item,.md-ig-display-container,.md-ig-group-download-media) * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* Keep the original size, hit target and alt label during recovery. */
+img[data-md-ig-cover="pending"] {
+    --md-cover-fill: rgba(var(--ig-primary-text, 128, 128, 128), .12);
+    content: linear-gradient(var(--md-cover-fill), var(--md-cover-fill)) !important;
+    border-radius: 50%;
+}
+
+/* An uncropped story can be vertical or horizontal. Only fit repaired images. */
+img[data-md-ig-cover="ready"] {
+    object-fit: cover !important;
+    object-position: center !important;
+    border-radius: 50%;
+}

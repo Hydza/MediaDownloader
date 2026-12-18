@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <script src="../shared/diagnostics.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediaDownloader</title>
+  <link rel="icon" href="../assets/brand/icon_32.png" type="image/png">
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <nav aria-label="Herramientas" data-en-aria="Tools">
+    <button data-view="images" data-icon="image">
+      <span><span data-en="Images">Imágenes</span><span id="image-count"></span></span>
+    </button>
+    <button data-view="facebook">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M22.5 12a10.5 10.5 0 1 0-12 10.4v-7.5H7.8V12h2.7V9.8c0-2.7 1.6-4.2 4-4.2 1.1 0 2.4.2 2.4.2v2.6h-1.4c-1.3 0-1.7.8-1.7 1.6v2h3l-.5 2.9h-2.5v7.45A10.5 10.5 0 0 0 22.5 12Z"/></svg>Facebook
+    </button>
+    <button data-view="instagram">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.75" y="2.75" width="18.5" height="18.5" rx="5.5"/><circle cx="12" cy="12" r="4.25"/><circle fill="currentColor" stroke="none" cx="17.6" cy="6.5" r="1.25"/></svg>Instagram
+    </button>
+    <button id="detach" data-icon="detach" title="Abrir en ventana flotante" data-en-title="Open in a floating window" aria-label="Abrir en ventana flotante" data-en-aria="Open in a floating window"></button>
+  </nav>
+  <iframe id="images" title="Galería de imágenes" data-en-title="Image gallery" hidden></iframe>
+  <iframe id="facebook" title="Biblioteca de Facebook" data-en-title="Facebook library" hidden></iframe>
+  <section id="switch" hidden>
+    <img src="../assets/brand/icon_128.png" alt="" width="56" height="56">
+    <h1></h1>
+    <p></p>
+    <button class="primary" id="open"></button>
+  </section>
+  <section id="instagram" hidden>
+    <header>
+      <img src="../assets/brand/icon_128.png" alt="" width="30" height="30">
+      <h1>MediaDownloader</h1>
+      <button id="settings" data-icon="settings" title="Configurar botones, archivos y calidad de vídeo" data-en-title="Configure buttons, files and video quality">
+        <span data-en="Settings">Ajustes</span>
+      </button>
+    </header>
+    <div class="tools">
+      <button id="scan" class="primary" data-en="Detect media">Detectar contenido</button>
+      <button id="on-page" data-en="On-page panel">Panel en la página</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="guide">
+      <svg aria-hidden="true" viewBox="0 0 36 36">
+        <rect x="8" y="3" width="25" height="23" rx="5" fill="currentColor" opacity=".16" stroke="none"/>
+        <path d="M11 3.5h16a5.5 5.5 0 0 1 5.5 5.5v14" opacity=".7"/>
+        <rect x="3.5" y="9.5" width="23" height="23" rx="5"/>
+        <path fill="currentColor" stroke="none" d="M12 16.5q0-1.35 1.2-.65l7 4.4q1.2.75 0 1.5l-7 4.4q-1.2.7-1.2-.65Z"/>
+      </svg>
+      <h2 data-en="Photos, videos and attachments">Fotos, videos y adjuntos</h2>
+      <p><span data-en="Open a post, story or message attachment and click">Abre una publicación, una historia o un adjunto de Mensajes y pulsa</span> <strong data-en="Detect media">Detectar contenido</strong><span data-en=". Select individual carousel items or save them all as a ZIP.">. Podrás elegir archivos del carrusel o guardar el conjunto en ZIP.</span></p>
+    </div>
+    <div id="results" hidden>
+      <div class="summary"><strong id="author"></strong><button id="all"></button></div>
+      <div id="grid"></div>
+      <footer>
+        <span id="count"></span>
+        <button id="zip" data-icon="archive" data-en="Save ZIP">Guardar ZIP</button>
+        <button id="save" data-icon="download" class="primary" data-en="Download">Descargar</button>
+      </footer>
+    </div>
+  </section>
+</body>
+</html>
