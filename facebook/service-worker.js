@@ -101,12 +101,6 @@ import {
           dropped += 1;
         }
       },
-      /** Put already-drained events back at the front after a failed write, so the
-       *  retained trace keeps its order. Not re-bounded here: the next push trims, and
-       *  it trims the old end — which is the right one to lose. */
-      requeue(retained) {
-        events.unshift(...retained.slice(-max));
-      },
       clear() {
         events.length = 0;
         dropped = 0;
@@ -141,23 +135,15 @@ import {
       return raw.startsWith("/") ? "/…" : "[url]";
     }
   }
-  function diagnosticString(key, value) {
-    if (/^(?:url|src|video|audio)$/i.test(key)) return redactUrl(value);
-    if (/^(?:file|filename)$/i.test(key)) return "[file]";
-    if (/^(?:id|token|password|cookie|authorization|secret)$/i.test(key)) return "[redacted]";
-    return clampString(value.replace(/https?:\/\/[^\s"'<>)\]]+/g, (url) => redactUrl(url)), MAX_STRING);
-  }
+  // The log can be exported. Text never enters it: only sizes, times, states and flags.
   function clampData(raw) {
     if (raw == null) return void 0;
     const out = {};
     let keys = 0;
     for (const [key, value] of Object.entries(raw)) {
       if (keys >= MAX_DATA_KEYS) break;
-      if (value === void 0 || value === null) continue;
-      if (typeof value === "string") out[clampString(key, 32)] = diagnosticString(key, value);
-      else if (typeof value === "number" && Number.isFinite(value)) out[clampString(key, 32)] = value;
-      else if (typeof value === "boolean") out[clampString(key, 32)] = value;
-      else continue;
+      if (!Number.isFinite(value) && typeof value !== "boolean") continue;
+      out[clampString(key, 32)] = value;
       keys += 1;
     }
     return keys > 0 ? out : void 0;
@@ -182,7 +168,7 @@ import {
   }
   function diagError(ev, error, data) {
     console.error(`[MediaDownloader] ${ev}`, errorText(error));
-    diagLog(ev, { ...data, error: errorText(error) }, "error");
+    diagLog(ev, data, "error");
   }
   function diagLogDrain() {
     return ring.drain(context);
@@ -468,14 +454,14 @@ import {
   }
   function ensureCaptureHeadroom() {
     return withHeadroomLock(async () => {
-      let current = "";
+      let current = 0;
       try {
-        current = await readKey(CONTROL_HEADROOM_KEY, "");
+        current = await chrome.storage.session.getBytesInUse(CONTROL_HEADROOM_KEY);
       } catch (err) {
         console.warn("[MediaDownloader] control headroom read failed; re-establishing reserve", err);
       }
-      fullReserve = typeof current === "string" && current.length >= CONTROL_HEADROOM_BYTES;
-      if (typeof current === "string" && current.length >= CONTROL_HEADROOM_MIN_BYTES) return true;
+      fullReserve = current >= CONTROL_HEADROOM_BYTES;
+      if (current >= CONTROL_HEADROOM_MIN_BYTES) return true;
       try {
         await chrome.storage.session.set({ [CONTROL_HEADROOM_KEY]: CONTROL_HEADROOM });
         fullReserve = true;
@@ -1075,7 +1061,7 @@ import {
     if (rowSizes.has(item) && item.page === page) return item;
     const row = { ...item, page };
     // pageToken is always 16 ASCII hex digits. The added JSON is ,"page":"<token>".
-    rowSizes.set(row, mediaItemWeight(item) + ',"page":""'.length + page.length);
+    rowSizes.set(row, mediaItemWeight(item) + (item.page ? 0 : ',"page":""'.length + page.length));
     return row;
   }
   function byteSize(row) {
@@ -1108,7 +1094,20 @@ import {
       mediaStats.set(id, { bytes, records: rows.length, count });
     }
     void setBadge(id, count).catch(() => {});
+    scheduleCleanup();
     return count;
+  }
+  const withAlarmLock = createChainLock();
+  let cleanupWanted;
+  // The alarm wakes the worker, so it only exists while there is something to expire.
+  function scheduleCleanup() {
+    const wanted = Boolean(capturePolicy.captureAgeHours && libraryRows.size);
+    if (wanted === cleanupWanted) return;
+    cleanupWanted = wanted;
+    void withAlarmLock(async () => {
+      if (!wanted) await chrome.alarms.clear(cleanupAlarm);
+      else if (!await chrome.alarms.get(cleanupAlarm)) await chrome.alarms.create(cleanupAlarm, {periodInMinutes: 5});
+    }).catch(logWriteError("capture expiry"));
   }
   async function resourceUsage() {
     const tabs = await chrome.tabs.query({url: "https://*.facebook.com/*"});
@@ -1238,12 +1237,12 @@ import {
       await chrome.alarms.clear(cleanupAlarm);
       return;
     }
-    if (!settings.captureAgeHours) await chrome.alarms.clear(cleanupAlarm);
-    else if (!await chrome.alarms.get(cleanupAlarm)) await chrome.alarms.create(cleanupAlarm, {periodInMinutes: 5});
     await maintainLibraries();
+    scheduleCleanup();
   }
   function selectPage(id, url) {
     const page = pageToken(url);
+    waitingMedia.delete(id);
     return enqueueCaptureState(id, () => withMediaGlobalLock(async () => {
       if (tabLifecycle.isDead(id)) return;
       const key = pageKey(id);
@@ -1253,9 +1252,19 @@ import {
       if (capturePolicy.libraryScope === "page") updateStats(id, libraryRows.get(id) ?? [], page);
     }), logWriteError("page change"));
   }
+  const waitingMedia = new Map();
   function addMedia(tabId, items) {
+    const waiting = waitingMedia.get(tabId);
+    if (waiting) {
+      waiting.items.push(...items);
+      return waiting.done;
+    }
     let failure;
-    return enqueueCaptureState(tabId, () => withMediaGlobalLock(async () => {
+    const batch = { items: [...items] };
+    waitingMedia.set(tabId, batch);
+    batch.done = enqueueCaptureState(tabId, () => withMediaGlobalLock(async () => {
+      if (waitingMedia.get(tabId) === batch) waitingMedia.delete(tabId);
+      items = batch.items;
       const key = keyFor(tabId), scope = pageKey(tabId);
       if (!librariesLoaded) await withRetentionSnapshotLock(() => compactLibraries());
       const rows = libraryRows.get(tabId) ?? [];
@@ -1266,10 +1275,13 @@ import {
         page = pageToken(tab.url);
         await chrome.storage.session.set({[scope]: page});
       }
-      const current = [], others = [];
+      const current = [], others = [], pages = new Map();
+      // By tab, one record per file is enough. By page, each page keeps its own.
+      const foreign = row => capturePolicy.libraryScope === "page" && row.page && row.page !== page;
       let restored = false;
       for (const row of await expireRows(tabId, rows)) {
-        if (row.page && row.page !== page) others.push(row);
+        if (!foreign(row) && !pages.has(row.id)) pages.set(row.id, row.page || page);
+        if (foreign(row)) others.push(row);
         else if (rowSizes.has(row)) current.push(row);
         else {
           restored = true;
@@ -1278,17 +1290,29 @@ import {
         }
       }
       const [merged, changed] = mergeMedia(current, items);
-      if (!changed && current.length + others.length === rows.length) {
+      // If the library is later split by page, a file belongs to the last page that showed it.
+      let moved = false;
+      for (const { id } of items) {
+        if (!pages.has(id) || pages.get(id) === page) continue;
+        pages.set(id, page);
+        moved = true;
+      }
+      if (!changed && !moved && current.length + others.length === rows.length) {
         // A duplicate can be the first message after a worker restart. Keep the
         // validated identities even though there is nothing to write to storage.
         if (restored && rows.every(row => row.page)) {
           let index = 0;
-          libraryRows.set(tabId, rows.map(row => row.page === page
-            ? libraryRow(merged[index++], page) : row));
+          libraryRows.set(tabId, rows.map(row => foreign(row)
+            ? row : libraryRow(merged[index++], row.page)));
         }
         return;
       }
-      const next = await limitRows(tabId, others.concat(merged.map(row => libraryRow(row, page))));
+      const all = others.concat(merged.map(row => libraryRow(row, pages.get(row.id) || page)));
+      const next = await limitRows(tabId, all);
+      if (next !== all) {
+        const kept = new Set(next);
+        for (const row of all) if (!kept.has(row)) networkTracksSeen.delete(`${tabId}|${row.url}`);
+      }
       const bytes = projectedBytes(tabId, next);
       const projected = libraryBytes - (mediaStats.get(tabId)?.bytes || 0) + bytes;
       if (projected <= capturePolicy.captureBudgetMiB * 1048576) {
@@ -1304,13 +1328,16 @@ import {
     }), error => { failure = error; }).then(() => {
       if (failure) throw failure;
     });
+    return batch.done;
   }
-  function mediaFromSnapshot(tabId, state, include) {
-    const rows = activeRows(state[keyFor(tabId)] ?? [], state[pageKey(tabId)]);
+  function mediaFromMemory(tabId, page, include) {
+    const rows = activeRows(libraryRows.get(tabId) ?? [], page);
     return mergeMedia(include ? rows.filter(include) : rows, [])[0];
   }
   async function getMedia(tabId) {
-    return mediaFromSnapshot(tabId, await chrome.storage.session.get([keyFor(tabId), pageKey(tabId)]));
+    await captureStorageReady;
+    if (!librariesLoaded) await maintainLibraries();
+    return mediaFromMemory(tabId, await readKey(pageKey(tabId), ""));
   }
   function playingSlideIdentity(ref) {
     const identity = `${ref.mark ?? ""}|${ref.vid ?? ""}`;
@@ -1484,6 +1511,7 @@ import {
   }
   function clearTab(tabId, { preserveFacebookTheme = false, keepLibrary = false } = {}) {
     let failure;
+    waitingMedia.delete(tabId);
     return enqueueCaptureState(
       tabId,
       async () => {
@@ -1504,6 +1532,7 @@ import {
           await chrome.storage.session.remove(captureKeys);
           if (!keepLibrary) {
             forgetLibrary(tabId);
+            scheduleCleanup();
             if (!tabLifecycle.isDead(tabId)) void setBadge(tabId, 0).catch(() => {});
           }
         });
@@ -1539,24 +1568,9 @@ import {
   }
 
   var DIAG_KEY = "diag_counters";
-  var LOG_KEY = "diag_log";
   var enqueueDiag = serialQueue();
   var enqueueLog = serialQueue();
   var DIAG_LOG_MAX_EVENTS = 2e3;
-  var DIAG_LOG_MAX_BYTES = 700 * 1024;
-  function trimDiagLog(events) {
-    const out = events.length > DIAG_LOG_MAX_EVENTS ? events.slice(events.length - DIAG_LOG_MAX_EVENTS) : events;
-    const sizes = out.map((event) => JSON.stringify(event).length);
-    let total = 2;
-    for (const size of sizes) total += size + 1;
-    if (sizes.length > 0) total -= 1;
-    let start = 0;
-    while (start < out.length && total > DIAG_LOG_MAX_BYTES) {
-      total -= sizes[start] + 1;
-      start++;
-    }
-    return start === 0 ? out : out.slice(start);
-  }
   function addDiagCounters(delta) {
     return enqueueDiag(
       async () => {
@@ -1572,13 +1586,36 @@ import {
       (err) => console.error("[MediaDownloader] diag write failed", err)
     );
   }
+  // 16 blocks of 125 events used as a ring. A flush rewrites one block, not the whole log.
+  var LOG_HEAD = "diag_log_head";
+  var LOG_BLOCK_EVENTS = 125;
+  var logKeys = Array.from({ length: DIAG_LOG_MAX_EVENTS / LOG_BLOCK_EVENTS }, (_, i) => "diag_log_" + i);
+  let logBlock;
   function addDiagEvents(events) {
     return enqueueLog(
       async () => {
         const clean = sanitizeDiagEvents(events, DIAG_LOG_MAX_EVENTS);
         if (clean.length === 0) return;
-        const stored = sanitizeDiagEvents((await chrome.storage.local.get(LOG_KEY))[LOG_KEY], DIAG_LOG_MAX_EVENTS);
-        await chrome.storage.local.set({ [LOG_KEY]: trimDiagLog([...stored, ...clean]) });
+        let previous;
+        if (!logBlock) {
+          // Earlier versions kept every event under a single key.
+          const { [LOG_HEAD]: index = 0, diag_log } = await chrome.storage.local.get([LOG_HEAD, "diag_log"]);
+          const key = logKeys[index % logKeys.length];
+          const stored = (await chrome.storage.local.get(key))[key];
+          logBlock = { index, rows: stored?.index === index ? stored.rows : [] };
+          previous = diag_log;
+        }
+        const changes = {};
+        for (const event of [...sanitizeDiagEvents(previous, DIAG_LOG_MAX_EVENTS), ...clean]) {
+          if (logBlock.rows.length >= LOG_BLOCK_EVENTS) {
+            logBlock = { index: logBlock.index + 1, rows: [] };
+            changes[LOG_HEAD] = logBlock.index;
+          }
+          logBlock.rows.push(event);
+          changes[logKeys[logBlock.index % logKeys.length]] = logBlock;
+        }
+        await chrome.storage.local.set(changes);
+        if (previous) await chrome.storage.local.remove("diag_log");
       },
       (err) => console.error("[MediaDownloader] diag log write failed", err)
     );
@@ -1886,15 +1923,7 @@ import {
       addBounded(aggregate, sanitizeDiagCounters(options.workerCounters?.drain()), maxCount);
       queueEvents(sanitizeDiagEvents(options.workerEvents?.drain(), maxEvents));
       const events = pendingEvents.drain("worker", { where: "observer" });
-      if (events.length > 0 && options.writeEvents != null) {
-        try {
-          await options.writeEvents(events);
-        } catch (error) {
-          pendingEvents.requeue(events);
-          scheduleFlush();
-          options.onError?.(error);
-        }
-      }
+      if (events.length > 0) await options.writeEvents?.(events);
       if (Object.keys(aggregate).length > 0) {
         try {
           await options.write(aggregate);
@@ -2204,7 +2233,8 @@ import {
               const item = items[0];
               if (item === void 0) return;
               if (inspect(item, version === pauseVersion) || paused || version !== pauseVersion) return;
-              if (item.bytesReceived !== lastBytes) {
+              // Without a filename the Save As dialog is still open.
+              if (item.bytesReceived !== lastBytes || !item.filename) {
                 lastBytes = item.bytesReceived;
                 idleMs = 0;
                 return;
@@ -2231,6 +2261,11 @@ import {
           void api.search({ id: downloadId }).then(
             async (items) => {
               if (inspect(items[0], version === pauseVersion) || settled || paused || version !== pauseVersion) return;
+              if (items[0]?.state === "in_progress" && !items[0].filename) {
+                timeoutRemaining = options.timeoutMs;
+                armTimeout();
+                return;
+              }
               const shouldCancel = options.cancelOnTimeout && items[0]?.state === "in_progress";
               finish(new Error("Download settlement timed out."));
               if (shouldCancel) await api.cancel(downloadId).catch(() => {});
@@ -2316,6 +2351,7 @@ import {
   var cancelPendingOffscreenIdleClose = null;
   var offscreenIsOurs = false;
   async function ensureOffscreen() {
+    await privacyConsent.settled;
     if (!hasOffscreen()) throw new Error("This browser can't merge audio and video (no offscreen API).");
     const closing = offscreenClosing;
     if (closing) await closing;
@@ -2557,7 +2593,7 @@ import {
       try {
         await addSaved(tabId, { ...receipt, savedAt: Date.now() });
       } catch (err) {
-        diagError("Saved receipt write failed after a successful download", err, { tab: tabId, id: receipt.id });
+        diagError("Saved receipt write failed after a successful download", err, { tab: tabId });
       }
     };
     const settle = (mode, tabId, startedAt, sendResponse) => ({
@@ -2567,12 +2603,12 @@ import {
       // "you already have this".
       done: (downloaded = true) => {
         mdTrace('facebook.download', { ms: Date.now() - startedAt, deduped: !downloaded });
-        diagLog("downloadDone", { mode, tab: tabId, ms: Date.now() - startedAt, deduped: !downloaded });
+        diagLog("downloadDone", { dash: mode === "dash", tab: tabId, ms: Date.now() - startedAt, deduped: !downloaded });
         sendResponse(downloaded ? { ok: true } : { ok: true, deduped: true });
       },
       failed: (error) => {
         mdTrace('facebook.download', { ms: Date.now() - startedAt }, error);
-        diagLog("downloadFailed", { mode, tab: tabId, ms: Date.now() - startedAt, error: errorText(error) }, "error");
+        diagLog("downloadFailed", { dash: mode === "dash", tab: tabId, ms: Date.now() - startedAt }, "error");
         sendResponse({ ok: false, error: String(error?.message ?? error) });
       }
     });
@@ -2613,13 +2649,7 @@ import {
           });
           return true;
         }
-        diagLog("downloadStart", {
-          mode: "dash",
-          tab: tabId,
-          file: filename,
-          video: redactUrl(videoUrl),
-          audio: redactUrl(audioUrl)
-        });
+        diagLog("downloadStart", { dash: true, tab: tabId });
         void run("dash", tabId, receipt, m.requestId, sendResponse, (job) =>
           downloadDash({ tabId, receiptId: receipt.id, videoUrl, audioUrl, filename, saveAs: saveAs === true, job }));
         return true;
@@ -2637,7 +2667,7 @@ import {
           return true;
         }
         const tabId = request.tabId;
-        diagLog("downloadStart", { mode: "direct", tab: tabId, file: filename, url: redactUrl(request.url) });
+        diagLog("downloadStart", { dash: false, tab: tabId });
         void run("direct", tabId, receipt, m.requestId, sendResponse, async (job) => {
           await downloadDirect(request.url, filename, request.saveAs === true, job);
           return true;
@@ -2966,7 +2996,7 @@ import {
               return;
             }
             if (!wantsDownload) {
-              answerOptions({ kind: "video", labels: options.map((i) => resolutionOf(i).label) });
+              answerOptions({ kind: "video", labels: [...new Set(options.map((i) => resolutionOf(i).label))] });
               return;
             }
             const target = requestedLabel != null ? options.find((i) => resolutionOf(i).label === requestedLabel) : optionForLabel(options, requestedLabel, settings.defaultQuality);
@@ -3112,7 +3142,8 @@ import {
         const state = stateFor(tabId);
         const nowTs = now();
         const priorUrl = state.latest?.url;
-        if (priorUrl === widened) return void 0;
+        // One long track can be the only evidence of what is playing: renew it before it expires.
+        if (priorUrl === widened && nowTs - state.latest.at < ALT_CONFIRM_REFRESH_MS) return void 0;
         if (state.altConfirmed && widened === state.altPartner && state.latest != null && nowTs - state.latest.at < ALT_CONFIRM_REFRESH_MS) {
           return void 0;
         }
@@ -3185,7 +3216,7 @@ import {
             rules.updateEnabledRulesets({ disableRulesetIds: ["fbcdn_referer"] })
           ]);
         })().catch(error => console.warn("[MediaDownloader] Facebook rule cleanup", error)),
-        ...(clear ? [clearFacebookSession(api.storage.session), api.storage.local.remove(["diag_log", "diag_counters"])] : [])
+        ...(clear ? [clearFacebookSession(api.storage.session), api.storage.local.remove(["diag_log", "diag_log_panel", "diag_counters", LOG_HEAD, ...logKeys])] : [])
       ]);
       const failed = results.find(result => result.status === "rejected");
       cleanupPending = clear && Boolean(failed);
@@ -3231,18 +3262,16 @@ import {
         }]
       });
     }
+    let mediaRules;
     async function activate() {
       failure = "scripts";
       await registerScripts();
-      // Header rules assist media requests. They are not required to discover media.
-      try {
-        await configureMediaRules();
-        mediaRulesReady = true;
-      } catch (error) {
-        console.warn("[MediaDownloader] Facebook media rules", error);
-      }
       failure = undefined;
       enabled = true;
+      // Header rules assist media requests. Detection does not wait for them.
+      mediaRules = configureMediaRules().then(() => { mediaRulesReady = true; }, error => {
+        console.warn("[MediaDownloader] Facebook media rules", error);
+      });
       return true;
     }
     const ready = Promise.resolve().then(async () => {
@@ -3250,7 +3279,10 @@ import {
       const stored = (await api.storage.local.get(key))[key];
       if (stored?.version !== 1 || !Number.isSafeInteger(stored.acceptedAt) || stored.acceptedAt <= 0) {
         failure = undefined;
-        await disable(true).catch(error => console.warn("[MediaDownloader] Facebook cleanup", error));
+        const [registered, rulesets] = await Promise.all([registeredScripts(), api.declarativeNetRequest?.getEnabledRulesets()]);
+        if (registered.length || rulesets?.includes("fbcdn_referer")) {
+          await disable(true).catch(error => console.warn("[MediaDownloader] Facebook cleanup", error));
+        }
         return false;
       }
       return await activate();
@@ -3262,7 +3294,7 @@ import {
     return {
       ready,
       get enabled() { return enabled; },
-      get settled() { return accepting || ready; },
+      get settled() { return (accepting || ready).then(() => mediaRules); },
       status() { return { enabled, error: failure, mediaRulesReady }; },
       accept() {
         if (accepting) return accepting;
@@ -3273,7 +3305,9 @@ import {
           if (cleanupPending) await disable(true);
           await api.storage.local.set({ [key]: { version: 1, acceptedAt: Date.now() } });
           try {
-            return await activate();
+            await activate();
+            await mediaRules;
+            return true;
           } catch (error) {
             await disable(false).catch(() => {});
             throw error;
@@ -3327,13 +3361,13 @@ import {
   var workerScope = globalThis;
   workerScope.addEventListener?.("error", (e) => {
     if (!privacyConsent.enabled) return;
-    diagLog("workerError", { message: errorText(e.message), src: redactUrl(e.filename), line: e.lineno ?? 0 }, "error");
+    diagLog("workerError", { line: e.lineno ?? 0 }, "error");
     void diagObserver.flush().catch(() => {
     });
   });
   workerScope.addEventListener?.("unhandledrejection", (e) => {
     if (!privacyConsent.enabled) return;
-    diagLog("workerRejection", { reason: errorText(e.reason) }, "error");
+    diagLog("workerRejection", null, "error");
     void diagObserver.flush().catch(() => {
     });
   });
@@ -3431,9 +3465,12 @@ import {
   }
   const activeByWindow = new Map();
   function gateAllTabs() {
-    return chrome.tabs.query({}).then((tabs) => {
+    return Promise.all([
+      chrome.tabs.query({ active: true }),
+      chrome.tabs.query({ active: false, url: "https://*.facebook.com/*" })
+    ]).then((tabs) => {
       activeByWindow.clear();
-      for (const t of tabs) {
+      for (const t of tabs.flat()) {
         if (typeof t.id !== "number") continue;
         if (t.active) activeByWindow.set(t.windowId, t.id);
         gateTab(t.id, t.url);
@@ -3470,7 +3507,10 @@ import {
     isDead: (tabId) => tabLifecycle.isDead(tabId),
     persistReceipt: async (tabId, receipt) => {
       if (tabLifecycle.isDead(tabId) || !await chrome.tabs.get(tabId).catch(() => null) || tabLifecycle.isDead(tabId)) return;
-      await addSaved(tabId, { ...receipt, savedAt: Date.now() });
+      // The file is already on disk. A full session store must not leave its job pending.
+      await addSaved(tabId, { ...receipt, savedAt: Date.now() }).catch((error) => {
+        diagError("Saved receipt write failed after a successful download", error, { tab: tabId });
+      });
     },
     reportProgress: reportMuxProgress
   });
@@ -3582,9 +3622,11 @@ import {
     if (entry.videos.length < 16 && !entry.videos.some((v) => v.id === item.id)) entry.videos.push(item);
     return [entry.audioUrl != null && item.audioUrl == null ? { ...item, audioUrl: entry.audioUrl } : item];
   }
+  let surfacesLoaded = false;
+  void surfacesReady.then(() => { surfacesLoaded = true; });
   function beforeRequest(details) {
     if (details.tabId < 0 || details.frameId !== 0 || !FB_URL.test(details.initiator ?? "")) return;
-    if (!privacyConsent.enabled) {
+    if (!privacyConsent.enabled || !surfacesLoaded) {
       void privacyConsent.ready?.then(() => surfacesReady).then(() => {
         if (privacyConsent.enabled) beforeRequest(details);
       }).catch(() => {});
@@ -3603,8 +3645,11 @@ import {
         void tabLifecycle.runIfLive(details.tabId, () => {
           if (details.type !== "media" && !firstNetworkTrack(details.tabId, item.url)) return;
           diagBump("captureNetwork");
-          diagLog("net", { tab: details.tabId, url: redactUrl(url), kind: item.kind, source: item.source });
-          return addMedia(details.tabId, pairNetworkDash(details.tabId, item));
+          diagLog("net", { tab: details.tabId, audio: item.kind === "audio" });
+          return addMedia(details.tabId, pairNetworkDash(details.tabId, item)).catch((error) => {
+            networkTracksSeen.delete(`${details.tabId}|${item.url}`);
+            throw error;
+          });
         }, chromeDocumentIdentity(details.documentId)).catch((err) => {
           if (!isExpectedLifecycleStop(err) && !(err instanceof NavigationPendingError)) {
             diagError("network capture write failed", err, { tab: details.tabId });
@@ -3660,10 +3705,12 @@ import {
       return;
     }
     if (tabLifecycle.isDead(details.tabId)) return;
+    // Chrome drops the badge of a tab when it navigates.
+    badges.delete(details.tabId);
     gateTab(details.tabId, details.url);
     tabLifecycle.commitDocument(details.tabId, chromeDocumentIdentity(details.documentId));
     const continuation = isViewerContinuation(details.url);
-    diagLog("navCommit", { tab: details.tabId, url: redactUrl(details.url), kept: continuation });
+    diagLog("navCommit", { tab: details.tabId, kept: continuation });
     void tabLifecycle.runIfLive(details.tabId, () => {
       const keepLibrary = capturePolicy.libraryScope === "page";
       const reset = continuation ? Promise.resolve() : clearTab(details.tabId, { keepLibrary });
@@ -3708,11 +3755,13 @@ import {
     const include = item => item?.kind === 'video' ? needVideos || onCard(item)
       : item?.kind === 'image' && !(viewport?.story && hasVideo) && !settings.videosOnly && (images.has(item.id) || onCard(item));
     // Read the library and player evidence together so a slide change cannot mix snapshots.
-    const keys = [keyFor(tid), pageKey(tid)];
+    await captureStorageReady;
+    if (!librariesLoaded) await maintainLibraries();
+    const keys = [pageKey(tid)];
     if (needVideos) keys.push(bindKey(tid));
     if (hasVideo) keys.push(playingKey(tid), recentKey(tid));
     const snapshot = await chrome.storage.session.get(keys);
-    const items = mediaFromSnapshot(tid, snapshot, include);
+    const items = mediaFromMemory(tid, snapshot[pageKey(tid)], include);
     const ref = snapshot[playingKey(tid)];
     const bind = needVideos ? parseBindRecord(snapshot[bindKey(tid)]).state : null;
     const tracks = snapshot[recentKey(tid)];
@@ -4009,7 +4058,10 @@ import {
   var badgeColorReady = chrome.action.setBadgeBackgroundColor({ color: "#1877F2" }).catch((err) => {
     console.error("[MediaDownloader] setBadgeBackgroundColor failed", err);
   });
+  const badges = new Map();
   async function setBadge(tabId, n) {
+    if (badges.get(tabId) === n) return;
+    badges.set(tabId, n);
     await badgeColorReady;
     const text = n > 99 ? "99+" : n > 0 ? String(n) : "";
     const title = n ? "MediaDownloader · " + chrome.i18n.getMessage(n === 1 ? "facebookItem" : "facebookItems", String(n))
@@ -4020,9 +4072,18 @@ import {
     ]);
   }
   chrome.tabs.onRemoved.addListener((tabId, info) => {
+    if (activeByWindow.get(info.windowId) === tabId) activeByWindow.delete(info.windowId);
+    forgetTab(tabId);
+  });
+  // A discarded or prerendered tab can come back under another ID.
+  chrome.tabs.onReplaced.addListener((added, removed) => {
+    for (const [windowId, tabId] of activeByWindow) if (tabId === removed) activeByWindow.set(windowId, added);
+    forgetTab(removed);
+  });
+  function forgetTab(tabId) {
     // A removal event may be the event that wakes this worker. Block writes
     // immediately, then wait for the stored consent decision before cleanup.
-    if (activeByWindow.get(info.windowId) === tabId) activeByWindow.delete(info.windowId);
+    badges.delete(tabId);
     const tracked = tabLifecycle.tracked(tabId);
     tabLifecycle.markDead(tabId);
     downloadJobs.cancelTab(tabId);
@@ -4038,7 +4099,7 @@ import {
     }).catch((error) => {
       if (!isExpectedLifecycleStop(error)) diagError("tab purge failed", error, { tab: tabId });
     });
-  });
+  }
   // A filtered webNavigation listener cannot see a departure from Facebook.
   // tabs.onUpdated supplies the committed URL (possibly hidden without host access).
   chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

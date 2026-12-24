@@ -71,6 +71,7 @@
         "shared/site-colors.js",
         "shared/icons.js",
         "facebook/virtual-list.js",
+        "facebook/error-messages.js",
         "facebook/page-ui.js"
       ],
       "run_at": "document_start"

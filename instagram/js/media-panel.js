@@ -69,9 +69,20 @@ mediaPanel = (() => {
         renderMedia(data, list);
     }
 
-    async function load(target) {
+    // Skip the lookup for posts that only pass by while scrolling.
+    function loadSettled(target, signal) {
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => resolve(loadInstagramMedia(target, signal)), 150);
+            signal.addEventListener('abort', () => {
+                clearTimeout(timer);
+                reject(signal.reason);
+            }, { once: true });
+        });
+    }
+
+    async function load(target, now) {
         clearCollection();
-        const request = { key: target.key, id: target.id, controller: new AbortController(), loading: true };
+        const request = { target, key: target.key, id: target.id, controller: new AbortController(), loading: true };
         session = request;
         try {
             if (target.type === 'post') showPageMedia(target);
@@ -81,7 +92,8 @@ mediaPanel = (() => {
                 button.setAttribute('aria-busy', 'true');
                 setButtonLabel(button, instagramText('Cargando…', 'Loading…'));
             }
-            request.result = loadInstagramMedia(target, request.controller.signal);
+            const { signal } = request.controller;
+            request.result = now ? loadInstagramMedia(target, signal) : loadSettled(target, signal);
             if (appState.data) queueUpdate();
             const data = await request.result;
             // React may commit a new URL while the previous response is being decoded.
@@ -124,14 +136,14 @@ mediaPanel = (() => {
             }
             return;
         }
-        if (target.key !== session?.key) return void load(target);
+        if (target.key !== session?.key) return void load(target, force);
         const post = target.type === 'post';
         if (session.loading && !post) return;
         if (!session.loading && force && list.querySelector('[data-preview-error]')) {
             recentMedia.delete(target.key);
-            return void load(target);
+            return void load(target, true);
         }
-        if (!session.loading && !appState.data && (force || target.id !== session.id)) return void load(target);
+        if (!session.loading && !appState.data && (force || target.id !== session.id)) return void load(target, force);
         if (appState.isSelecting) return;
         if (session.deferred) {
             showResult(session.deferred);
@@ -146,7 +158,7 @@ mediaPanel = (() => {
             item = postControls.selectedItem(data, target);
         } else if (target.id) {
             item = data.media.find(media => getMediaId(media.id) === target.id);
-            if (!item && (force || target.id !== session.id)) return void load(target);
+            if (!item && (force || target.id !== session.id)) return void load(target, force);
         }
         if (!item && target.type !== 'post') {
             const selection = storyControls.readSelection(target.type);
@@ -234,7 +246,7 @@ mediaPanel = (() => {
         show();
         if (appState.data !== data) {
             clearCollection();
-            session = { key: target.key, controller: new AbortController() };
+            session = { target, key: target.key, controller: new AbortController() };
             appState.data = data;
             renderMedia(data, list);
         }
@@ -243,13 +255,14 @@ mediaPanel = (() => {
     }
 
     function close() {
-        if (panel) {
-            panel.classList.add('hide');
-            clearCollection();
-            panel = list = button = null;
-            observe();
-        }
+        if (!panel) return updateButtonVisibility();
+        const opener = panel.contains(document.activeElement) && button;
+        panel.classList.add('hide');
+        clearCollection();
+        panel = list = button = null;
+        observe();
         updateButtonVisibility();
+        if (opener) opener.focus({ preventScroll: true });
     }
 
     function retry() {
@@ -270,7 +283,20 @@ mediaPanel = (() => {
     function collection(target) {
         if (session?.key !== target.key) return null;
         if (target.id && target.id !== session.id && !appState.data?.media.some(item => getMediaId(item.id) === target.id)) return null;
-        return session.loading ? session.result : session.deferred ?? appState.data;
+        const { target: shown } = session;
+        // Moving on cancels the panel's lookup, not the download that reuses it.
+        if (session.loading) return session.result.catch(error => {
+            if (error.name !== 'AbortError') throw error;
+            return loadInstagramMedia(shown);
+        });
+        const data = session.deferred ?? appState.data;
+        return data?.rendered ? originalFiles(shown).then(files => files || data) : data;
+    }
+
+    // The page's own images are scaled down. They only stand in for a failed lookup.
+    async function originalFiles(target) {
+        const data = await loadInstagramMedia(target).catch(() => null);
+        return data?.rendered ? null : data;
     }
 
     // A click on a preview must still save the best available version.
@@ -278,9 +304,13 @@ mediaPanel = (() => {
         if (data.type === 'message' && messageControls.target()?.data !== data) {
             throw new DOMException('The attachment changed', 'AbortError');
         }
-        if (data !== appState.data || !(session?.loading || session?.deferred)) return { data, items };
+        if (data !== appState.data || !session) return { data, items };
+        const { target, result, loading, deferred } = session;
+        if (!loading && !deferred && !data.rendered) return { data, items };
+        let originals = deferred;
+        if (loading) originals = await result.catch(error => error.name === 'AbortError' ? originalFiles(target) : null);
+        else if (!deferred || deferred.rendered) originals = await originalFiles(target);
         // If lookup fails, the preview still identifies the user's chosen file.
-        const originals = await session.result.catch(() => null);
         if (!originals || originals.rendered) return { data, items };
         return {
             data: originals,
@@ -331,12 +361,13 @@ function resetGroupDownloadState() {
 async function saveMedia(data, item) {
     const button = document.querySelector('.md-ig-download-button');
     if (button.disabled) return;
+    clearDownloadNotice();
     try {
         setButtonProgress(button, 0);
         const files = await mediaPanel.downloadSources(data, [item]);
         await saveMediaFile(files.data, files.items[0], percent => setButtonProgress(button, percent));
     } catch (error) {
-        if (error.code !== 'MESSAGE_VIDEO_UNAVAILABLE') reportInstagramLoadError(error);
+        reportDownloadFailure(error);
     } finally {
         resetButtonProgress(button);
     }
@@ -345,8 +376,10 @@ async function saveMedia(data, item) {
 async function saveSelectedMedia(button, zip) {
     // Keep the original items and filenames even if navigation replaces the panel.
     const { data } = appState;
-    const selected = Array.from(appState.selected, index => data.media[index]);
+    const indices = [...appState.selected];
+    const selected = indices.map(index => data.media[index]);
     const progress = percent => setGroupDownloadProgress(button, percent);
+    clearDownloadNotice();
     progress(0);
     try {
         const files = await mediaPanel.downloadSources(data, selected);
@@ -358,18 +391,27 @@ async function saveSelectedMedia(button, zip) {
                 updateSelectedMedia();
             }
         } else {
+            const failed = [];
             for (const [index, item] of items.entries()) {
                 try {
                     await saveMediaFile(files.data, item, percent => progress((index * 100 + percent) / items.length));
                 } catch (error) {
                     if (error.name === 'AbortError') break;
-                    reportInstagramLoadError(error);
+                    reportDownloadFailure(error);
+                    failed.push(indices[index]);
                 }
+            }
+            if (failed.length && items.length > 1) {
+                if (appState.data === data && appState.isSelecting) {
+                    appState.selected = new Set(failed);
+                    updateSelectedMedia();
+                }
+                showDownloadNotice(instagramText('Archivos sin guardar: ', 'Files not saved: ') +
+                    failed.length + ' / ' + items.length + instagramText('. Vuelve a intentarlo.', '. Try again.'));
             }
         }
     } catch (error) {
-        if (error.code === 'ZIP_TOO_LARGE') button.title = instagramRequestMessage(error, instagramText);
-        else reportInstagramLoadError(error);
+        reportDownloadFailure(error);
     } finally {
         resetGroupDownloadState();
     }
@@ -414,7 +456,14 @@ function renderMedia(data, list, append = false) {
         } else {
             media.loading = index === 0 ? 'eager' : 'lazy';
             media.decoding = 'async';
-            media.alt = instagramText('Foto', 'Photo') + ' ' + (index + 1);
+            media.alt = instagramText('Descargar foto', 'Download photo') + ' ' + (index + 1);
+            media.tabIndex = 0;
+            media.setAttribute('role', 'button');
+            media.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                if (!event.repeat) media.click();
+            });
         }
         media.addEventListener('click', event => {
             event.preventDefault();

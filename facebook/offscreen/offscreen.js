@@ -14,7 +14,6 @@
 
   var DIAG_EVENT_MAX = 400;
   var MAX_DATA_KEYS = 12;
-  var MAX_STRING = 200;
   var MAX_EV_NAME = 48;
   function createEventRing(max) {
     const events = [];
@@ -29,12 +28,6 @@
           events.shift();
           dropped += 1;
         }
-      },
-      /** Put already-drained events back at the front after a failed write, so the
-       *  retained trace keeps its order. Not re-bounded here: the next push trims, and
-       *  it trims the old end — which is the right one to lose. */
-      requeue(retained) {
-        events.unshift(...retained.slice(-max));
       },
       clear() {
         events.length = 0;
@@ -58,35 +51,15 @@
   function clampString(value, max) {
     return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
   }
-  function redactUrl(raw) {
-    if (typeof raw !== "string" || raw.length === 0) return "";
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return clampString(parsed.protocol + "…", 160);
-      // The origin is useful for diagnostics; paths, query tokens and fragments
-      // can identify a profile or grant access to a signed media URL.
-      return clampString(parsed.protocol + "//" + parsed.host + (parsed.pathname === "/" ? "/" : "/…"), 160);
-    } catch {
-      return raw.startsWith("/") ? "/…" : "[url]";
-    }
-  }
-  function diagnosticString(key, value) {
-    if (/^(?:url|src|video|audio)$/i.test(key)) return redactUrl(value);
-    if (/^(?:file|filename)$/i.test(key)) return "[file]";
-    if (/^(?:id|token|password|cookie|authorization|secret)$/i.test(key)) return "[redacted]";
-    return clampString(value.replace(/https?:\/\/[^\s"'<>)\]]+/g, (url) => redactUrl(url)), MAX_STRING);
-  }
+  // The log can be exported. Text never enters it: only sizes, times, states and flags.
   function clampData(raw) {
     if (raw == null) return void 0;
     const out = {};
     let keys = 0;
     for (const [key, value] of Object.entries(raw)) {
       if (keys >= MAX_DATA_KEYS) break;
-      if (value === void 0 || value === null) continue;
-      if (typeof value === "string") out[clampString(key, 32)] = diagnosticString(key, value);
-      else if (typeof value === "number" && Number.isFinite(value)) out[clampString(key, 32)] = value;
-      else if (typeof value === "boolean") out[clampString(key, 32)] = value;
-      else continue;
+      if (!Number.isFinite(value) && typeof value !== "boolean") continue;
+      out[clampString(key, 32)] = value;
       keys += 1;
     }
     return keys > 0 ? out : void 0;
@@ -97,17 +70,6 @@
     const clean = clampData(data);
     if (clean != null) event.data = clean;
     ring.push(event);
-  }
-  var EMBEDDED_URL = /https?:\/\/[^\s"'<>)\]]+/g;
-  function errorText(error) {
-    const redactEmbedded = (text) => clampString(text.replace(EMBEDDED_URL, (url) => redactUrl(url)), MAX_STRING);
-    if (error instanceof Error) return redactEmbedded(`${error.name}: ${error.message}`);
-    if (typeof error === "string") return redactEmbedded(error);
-    try {
-      return redactEmbedded(String(error));
-    } catch {
-      return "unknown error";
-    }
   }
   function diagLogDrain() {
     return ring.drain(context);
@@ -920,6 +882,10 @@
           `Couldn't fetch the track (${res.status}). The fbcdn URL may have expired \u2014 reload the Facebook page.`
         );
       }
+      // An error page delivered with 200 is not a track.
+      if (/^(?:text\/|application\/(?:json|xhtml))/i.test(res.headers.get("Content-Type") ?? "")) {
+        throw new HardHttpError("The server returned a page instead of the file. The fbcdn URL may have expired \u2014 reload the Facebook page.");
+      }
       const encoding = res.headers.get("Content-Encoding");
       encoded = encoding !== null && encoding.toLowerCase() !== "identity";
       const range = res.status === 206 ? contentRange(res) : null;
@@ -1137,13 +1103,19 @@
     pendingRevokes.delete(url);
     URL.revokeObjectURL(url);
   }
+  var QUEUE_REPORT_MS = 3e4;
   var muxQueue = createChainLock();
   function enqueueMux(videoUrl, audioUrl, report, signal) {
+    // A long ZIP can hold the queue. Without news the worker would cancel this merge.
+    const waiting = setInterval(() => report({ phase: "queued", bytes: 0 }), QUEUE_REPORT_MS);
+    const stopWaiting = () => clearInterval(waiting);
+    signal.addEventListener("abort", stopWaiting, { once: true });
     return muxQueue(async () => {
+      stopWaiting();
       signal.throwIfAborted();
       diagLogDrain();
       const startedAt = Date.now();
-      diagLog("muxStart", { video: redactUrl(videoUrl), audio: redactUrl(audioUrl) });
+      diagLog("muxStart");
       try {
         const blobUrl = await mux(videoUrl, audioUrl, report, signal);
         mdTrace('video.mux', { ms: Date.now() - startedAt });
@@ -1151,7 +1123,7 @@
         return { ok: true, blobUrl, events: diagLogDrain() };
       } catch (error) {
         mdTrace('video.mux', { ms: Date.now() - startedAt }, error);
-        diagLog("muxFailed", { ms: Date.now() - startedAt, error: errorText(error) }, "error");
+        diagLog("muxFailed", { ms: Date.now() - startedAt }, "error");
         return { ok: false, error: String(error?.message ?? error), events: diagLogDrain() };
       }
     });
@@ -1209,7 +1181,7 @@
       archives++;
       muxQueue(() => buildArchive(m.entries)).then(
         blobUrl => sendResponse({ blobUrl }),
-        error => sendResponse({ error: error.code === 'ZIP_TOO_LARGE' ? 'The ZIP size limit was exceeded.' : error.message })
+        error => sendResponse({ error: error.code === 'ZIP_TOO_LARGE' || error instanceof ByteLimitError ? 'The ZIP size limit was exceeded.' : error.message })
       ).finally(() => archives--);
       return true;
     }

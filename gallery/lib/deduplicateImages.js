@@ -3,6 +3,7 @@ import { unique } from '../utils.js';
 
 const priorities = ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'avif'];
 
+/** Returns the best version of each image and, for every other version, the one that replaces it. */
 export function deduplicateImages(
 	/** @type {string[]} */ urls,
 	/** @type {ReadonlyMap<string, { naturalWidth: number, naturalHeight: number }>} */ imagesByUrl
@@ -17,14 +18,16 @@ export function deduplicateImages(
 		groups.get(key).push(url);
 	}
 
-	const result = [];
+	const images = [];
+	const replacements = /** @type {Map<string, string>} */ (new Map());
 	for (const groupUrls of groups.values()) {
-		const bestImageUrl = pickBestImageUrl(groupUrls, imagesByUrl);
-		if (bestImageUrl) {
-			result.push(bestImageUrl);
-		}
+		// Most images have a single version. Skip parsing it, data URLs above all.
+		const best = groupUrls.length === 1 ? groupUrls[0] : pickBestImageUrl(groupUrls, imagesByUrl);
+		if (!best) continue;
+		images.push(best);
+		for (const url of groupUrls) if (url !== best) replacements.set(url, best);
 	}
-	return result;
+	return { images, replacements };
 }
 
 // A bare `-<3-4 digits>` suffix (`banner-1920`; `slide-2` is a counter) is a width only when the unsuffixed image
@@ -47,6 +50,8 @@ function hasTwoPartSuffix(/** @type {string[]} */ hostnameParts) {
 
 // Not `name`: X/Twitter uses `?name=small|large|orig` for sizes of one image
 const identifyingParams = ['id', 'file', 'key', 'img', 'image'];
+// On endpoints such as `timthumb.php` or `/images?q=…` the query names the image. Only these change its version.
+const variantParams = /^(?:w|h|s|sz|dpr|width|height|size|name|format|fm|fmt|ext|output|quality|auto|fit|crop|resize|v|ver|t|ts|sig|signature|expires)$/i;
 
 /** @returns {string} */
 function getNormalizedBaseKey(/** @type {string} */ url) {
@@ -70,7 +75,8 @@ function getNormalizedBaseKey(/** @type {string} */ url) {
 		// Extract identifier: look for hash-like pattern at end (e.g., 7qulxnmlw8sg1 from longer names).
 		// Shorter names like photo01 recur across folders for different images.
 		const identifierMatch = basename.match(/((?=[a-zA-Z0-9]*\d)(?=[a-zA-Z0-9]*[a-zA-Z])[a-zA-Z0-9]{10,})$/);
-		const identifier = identifierMatch ? identifierMatch[1] : basename;
+		// Camera and page counters (IMG20240115, image00001) are not hashes either.
+		const identifier = identifierMatch && !/^[a-z]+\d+$/i.test(identifierMatch[1]) ? identifierMatch[1] : basename;
 
 		// Extract special query params
 		const urlParamKeys = ['url', 'domain'];
@@ -114,10 +120,14 @@ function getNormalizedBaseKey(/** @type {string} */ url) {
 		const normalizedPath = identifier || basename;
 
 		// Query params that identify the file (`?id=file_A`) keep otherwise equal paths apart.
+		const staticFile = nameWithoutExtension !== parsed.pathname;
 		const identity = new URLSearchParams();
-		for (const name of identifyingParams) {
-			for (const value of parsed.searchParams.getAll(name)) identity.append(name, value);
+		for (const [name, value] of parsed.searchParams) {
+			const identifies = staticFile ? identifyingParams.includes(name)
+				: !variantParams.test(name) && !(name === 'q' && /^\d+$/.test(value));
+			if (identifies) identity.append(name, value);
 		}
+		identity.sort();
 
 		return domain + normalizedPath + (identity.size ? `?${identity}` : '');
 	} catch {

@@ -101,7 +101,6 @@
   };
   var DIAG_EVENT_MAX = 400;
   var MAX_DATA_KEYS = 12;
-  var MAX_STRING = 200;
   var MAX_EV_NAME = 48;
   function createEventRing(max) {
     const events = [];
@@ -116,12 +115,6 @@
           events.shift();
           dropped += 1;
         }
-      },
-      /** Put already-drained events back at the front after a failed write, so the
-       *  retained trace keeps its order. Not re-bounded here: the next push trims, and
-       *  it trims the old end — which is the right one to lose. */
-      requeue(retained) {
-        events.unshift(...retained.slice(-max));
       },
       clear() {
         events.length = 0;
@@ -145,35 +138,15 @@
   function clampString(value, max) {
     return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
   }
-  function redactUrl(raw) {
-    if (typeof raw !== "string" || raw.length === 0) return "";
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return clampString(parsed.protocol + "…", 160);
-      // The origin is useful for diagnostics; paths, query tokens and fragments
-      // can identify a profile or grant access to a signed media URL.
-      return clampString(parsed.protocol + "//" + parsed.host + (parsed.pathname === "/" ? "/" : "/…"), 160);
-    } catch {
-      return raw.startsWith("/") ? "/…" : "[url]";
-    }
-  }
-  function diagnosticString(key, value) {
-    if (/^(?:url|src|video|audio)$/i.test(key)) return redactUrl(value);
-    if (/^(?:file|filename)$/i.test(key)) return "[file]";
-    if (/^(?:id|token|password|cookie|authorization|secret)$/i.test(key)) return "[redacted]";
-    return clampString(value.replace(/https?:\/\/[^\s"'<>)\]]+/g, (url) => redactUrl(url)), MAX_STRING);
-  }
+  // The log can be exported. Text never enters it: only sizes, times, states and flags.
   function clampData(raw) {
     if (raw == null) return void 0;
     const out = {};
     let keys = 0;
     for (const [key, value] of Object.entries(raw)) {
       if (keys >= MAX_DATA_KEYS) break;
-      if (value === void 0 || value === null) continue;
-      if (typeof value === "string") out[clampString(key, 32)] = diagnosticString(key, value);
-      else if (typeof value === "number" && Number.isFinite(value)) out[clampString(key, 32)] = value;
-      else if (typeof value === "boolean") out[clampString(key, 32)] = value;
-      else continue;
+      if (!Number.isFinite(value) && typeof value !== "boolean") continue;
+      out[clampString(key, 32)] = value;
       keys += 1;
     }
     return keys > 0 ? out : void 0;
@@ -241,7 +214,7 @@
     const armFlush = () => {
       if (flushTimer === void 0) flushTimer = window.setTimeout(flush, DIAG_REPORT_INTERVAL_MS);
     };
-    diagLog("contentReady", { url: redactUrl(location.href) });
+    diagLog("contentReady");
     armFlush();
     window.addEventListener("pagehide", flush, { signal: runtime.signal });
     runtime.onTeardown(clearPending);
@@ -1026,6 +999,7 @@
           "MEDIA_FOUND acknowledgement timed out."
         );
         if (response?.ok === true) {
+          relay.onDelivered?.();
           if (contentBootstrap.__mediaDownloaderFacebookContentInstance?.watching) {
             document.dispatchEvent(new CustomEvent("mediaDownloaderMediaReady", {
               detail: { hasVideo: items.some(item => item.kind === "video") }
@@ -1059,7 +1033,7 @@
     runtime.onTeardown(() => {
       if (retryTimer !== void 0) clearTimeout(retryTimer);
     });
-    return {
+    const relay = {
       relay: (items) => {
         if (items.length === 0) return;
         const result = delivery.enqueueMany(items);
@@ -1078,6 +1052,7 @@
         void pump();
       }
     };
+    return relay;
   }
 
   var SCAN_THROTTLE_MS = 1200;
@@ -1125,12 +1100,11 @@
         for (const img of element.querySelectorAll("img")) pendingMedia.add(img);
       }
     };
-    const scan = () => {
+    const scan = (source = currentMediaSource()) => {
       if (document.hidden) return;
       deps.scheduleTheme();
       const out = loadedBuffer.splice(0);
       const now = Date.now();
-      const source = currentMediaSource();
       for (const subtree of pendingSubtrees) {
         if (!subtree.isConnected) continue;
         for (const media of subtree.querySelectorAll("img, video")) pendingMedia.add(media);
@@ -1155,7 +1129,7 @@
       pendingMedia.clear();
       diagBump("captureDom", out.length);
       const relayed = changedOnly(out);
-      if (out.length > 0) deps.note("domScan", { found: out.length, relayed: relayed.length });
+      if (relayed.length > 0) deps.note("domScan", { found: out.length, relayed: relayed.length });
       deps.reportDiag(diagDrain());
       deps.relay(relayed);
     };
@@ -1227,11 +1201,18 @@
       }
     }, {signal: runtime.signal});
     let lastRoute = location.pathname + location.search;
+    let lastSource = currentMediaSource();
     window.navigation?.addEventListener("currententrychange", () => {
       const next = location.pathname + location.search;
       if (lastRoute === next) return;
       lastRoute = next;
-      discardPending();
+      // Media that loaded just before the change will not fire another load event.
+      if (scanTimer !== void 0) {
+        clearTimeout(scanTimer);
+        scanTimer = void 0;
+        scan(lastSource);
+      }
+      lastSource = currentMediaSource();
       signatures.clear();
     }, {signal: runtime.signal});
     // Reused players can keep their previous currentSrc until source selection
@@ -1343,7 +1324,7 @@
           if (navBudget.tryTake(1, 1, performance.now())) deps.onNavigation();
           return;
         }
-        if (document.hidden || !Array.isArray(data.items) || data.items.length > MAX_ITEMS_PER_MESSAGE) return;
+        if (!Array.isArray(data.items) || data.items.length > MAX_ITEMS_PER_MESSAGE) return;
         const items = sanitizeIncomingItems(data.items, MEDIA_QUEUE_MAX_BYTES);
         if (items.length === 0) return;
         let bytes = 0;
@@ -1705,6 +1686,7 @@ button {
       download = void 0;
       holdUntil = 0;
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       show(false);
     }
     function build() {
@@ -1741,7 +1723,20 @@ button {
         wrap.addEventListener(type, (e) => e.stopPropagation());
       }
       root.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeMenu();
+        if (menu.getAttribute("data-open") !== "1") return;
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          closeMenu();
+          trigger.focus();
+          return;
+        }
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const items = [...menu.children];
+        const index = Math.max(items.indexOf(root.activeElement), step < 0 ? 0 : -1);
+        items.at((index + step) % items.length)?.focus();
       });
     }
     function toggleMenu() {
@@ -1752,6 +1747,7 @@ button {
         menu.setAttribute("data-open", "1");
         trigger.setAttribute("aria-expanded", "true");
         menu.querySelector("button")?.focus();
+        void refresh();
       }
     }
     function closeMenu() {
@@ -1774,6 +1770,8 @@ button {
         menu.appendChild(item);
       }
       menu.setAttribute("aria-label", t("overlayPickQuality"));
+      if (labels.length) trigger.setAttribute("aria-haspopup", "menu");
+      else trigger.removeAttribute("aria-haspopup");
     }
     function setTriggerState(glyph, key) {
       if (!trigger) return;
@@ -1960,12 +1958,19 @@ button {
         for (let node = request.target.el; node; node = node.parentElement) resizeObserver?.observe(node);
       }
       anchor = request.target;
+      mutationObserver?.observe(doc.documentElement, { subtree: true, childList: true, attributes: true,
+        attributeFilter: ["src", "srcset", "poster", "data-video-id", "data-id", "style", "class", "hidden"] });
       const nextLabels = Array.isArray(media.labels) ? media.labels : [];
       if (nextLabels.join("|") !== labels.join("|")) {
         labels = nextLabels;
+        const focused = menu.contains(root.activeElement);
         renderMenu();
+        if (focused) (menu.querySelector("button") ?? trigger).focus();
       }
-      if (!download && Date.now() >= holdUntil) setTriggerState("idle", "overlayDownload");
+      if (!download && Date.now() >= holdUntil) {
+        holdUntil = 0;
+        setTriggerState("idle", "overlayDownload");
+      }
       show(place());
     }
     function dispose() {
@@ -1991,10 +1996,9 @@ button {
     win.addEventListener("scroll", onScrollOrResize, true);
     win.addEventListener("resize", onScrollOrResize);
     doc.addEventListener("visibilitychange", onScrollOrResize);
-    mutationObserver?.observe(doc.documentElement, { subtree: true, childList: true, attributes: true,
-      attributeFilter: ["src", "srcset", "poster", "data-video-id", "data-id", "style", "class", "hidden"] });
     return {
       refresh,
+      settled: () => Boolean(anchor) && !download && holdUntil === 0 && sameMedia(anchor, current()),
       showResult: (ok) => {
         if (disposed || download || !wrap || !sameMedia(anchor, current())) return;
         setTriggerState(ok ? "done" : "failed", ok ? "overlayDone" : "overlayFailed");
@@ -2033,7 +2037,7 @@ button {
   var SCROLL_SETTLE_MS = 200;
   var OVERLAY_EMPTY_MS = 300;
   var EMPTY_DEBOUNCE_MS = 1200;
-  var URL_VIDEO_ID_RE = new RegExp(`\\/(?:reel|videos?)\\/(${NUMERIC_MEDIA_ID_SOURCE})(?=[/?#]|$)`);
+  var URL_VIDEO_ID_RE = new RegExp(`\\/(?:reel|videos?)\\/(?:[^/?#]+\\/)??(${NUMERIC_MEDIA_ID_SOURCE})(?=[/?#]|$)`);
   function fbcdnCoverUrl(el) {
     if (el instanceof HTMLImageElement || el instanceof SVGImageElement) {
       const s = el instanceof SVGImageElement ? el.href.baseVal : el.currentSrc || el.src;
@@ -2108,6 +2112,8 @@ button {
     let quietPolls = 0;
     let lastVisibleCaptureKey = "";
     let lastOverlaySlideKey = "";
+    let lastOfferedKey = "";
+    let imageTimer;
     let emptySince;
     let emptyOverlayChecked = false;
     let scrollTimer;
@@ -2398,9 +2404,13 @@ button {
         documentToken: runtime.documentToken
       };
       if (!delivery.offer(key, message)) return;
-      quietPolls = 0;
-      const markKind = mark === "" ? "none" : isDurableStoryMark(mark) ? "durable" : "provisional";
-      deps.note("playing", { vid: vid ?? "", ids: ids.length, hasVideo, covers: covers.length, mark: markKind });
+      // An unacknowledged item is offered again on every poll. Only a new one
+      // restores the fast cadence.
+      if (key !== lastOfferedKey) {
+        lastOfferedKey = key;
+        quietPolls = 0;
+        deps.note("playing", { ids: ids.length, hasVideo, covers: covers.length, durableMark: mark !== "" && isDurableStoryMark(mark) });
+      }
       const slideKey = `${hasVideo ? "v" : "-"}|${vid ?? ""}|${mark}`;
       const mediaChanged = slideKey !== lastOverlaySlideKey;
       lastOverlaySlideKey = slideKey;
@@ -2499,6 +2509,9 @@ button {
     }
     function overlayTick() {
       if (document.hidden) return;
+      // Once the qualities are stable, further queries would only keep the
+      // service worker awake. New media or a new player resumes them.
+      if (overlayStride === OVERLAY_MAX_STRIDE && overlaySteady >= OVERLAY_STEADY_TICKS && overlay.settled()) return;
       if (++overlayTicks < overlayStride) return;
       overlayTicks = 0;
       if (++overlaySteady >= OVERLAY_STEADY_TICKS && overlayStride < OVERLAY_MAX_STRIDE) {
@@ -2507,6 +2520,9 @@ button {
       }
       void overlay.refresh();
     }
+    const mediaDelivered = () => {
+      if (overlayStride === OVERLAY_MAX_STRIDE) overlaySteady = 0;
+    };
     const setOverlayPolling = (on) => {
       overlayEnabled = on;
       on = on && !document.hidden;
@@ -2554,6 +2570,7 @@ button {
     }
     const onSettingsChanged = (changes, area) => {
       if (area !== "local" || !("settings" in changes)) return;
+      resetOverlayCadence();
       setOverlayPolling(useInlineButton(changes.settings.newValue));
     };
     try {
@@ -2564,6 +2581,7 @@ button {
       clearTimeout(poller);
       if (overlayTimer !== void 0) clearInterval(overlayTimer);
       if (scrollTimer !== void 0) clearTimeout(scrollTimer);
+      clearTimeout(imageTimer);
       try {
         chrome.storage.onChanged.removeListener(onSettingsChanged);
         chrome.runtime.onMessage.removeListener(onShortcutResult);
@@ -2572,7 +2590,16 @@ button {
       frame.cancel();
       overlay.dispose();
     });
-    return { requestDetect: () => frame.request(), detect, reassert, readViewport };
+    // Images arrive in bursts while scrolling. One check per burst is enough
+    // outside stories, where each slide replaces the visible image.
+    function imageLoaded() {
+      if (isStoryPath(location.pathname)) return frame.request();
+      imageTimer ??= window.setTimeout(() => {
+        imageTimer = void 0;
+        detect();
+      }, 150);
+    }
+    return { imageLoaded, mediaDelivered, detect, reassert, readViewport };
   }
 
   function mintDocumentToken() {
@@ -2859,6 +2886,7 @@ button {
     const diag = setupDiagChannel(runtime);
     const scheduleTheme = setupThemeSignal(runtime, usesAnimation);
     const media = setupMediaRelay(runtime, isPrerendering);
+    media.onDelivered = () => playing.mediaDelivered();
     const playing = setupPlayingDetection(runtime, usesAnimation, {
       relay: media.relay,
       scheduleTheme,
@@ -2871,7 +2899,7 @@ button {
       scheduleTheme,
       reportDiag: diag.report,
       note: diag.note,
-      onImageLoaded: playing.requestDetect
+      onImageLoaded: playing.imageLoaded
     });
     setupPageHookIngress(runtime, {
       relay: media.relay,

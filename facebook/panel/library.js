@@ -452,7 +452,7 @@ import {
       onThisTabOne: "1 on this tab",
       filesCount: "{n} files",
       filesCountOne: "1 file",
-      openFolder: "Open folder",
+      openFolder: "Open Downloads",
       scrollForMore: "Scroll for more",
       filterAll: "All",
       filterVideos: "Videos",
@@ -474,7 +474,7 @@ import {
       badgeOnDisk: "On disk",
       availableResolution: "Available: {resolution}",
       badgeCaptureGone: "Capture expired",
-      titleRevealFolder: "Show in folder",
+      titleRevealFolder: "Open the Downloads folder",
       libraryEmptyTitle: "Nothing captured yet",
       libraryEmptyBody: "Open a Facebook tab and scroll. Captures appear here.",
       savedEmptyTitle: "No downloads yet",
@@ -550,6 +550,7 @@ import {
       resNone: "Any",
       maxUnlimited: "Unlimited",
       confirmClearPrompt: "Clear all captured items for this tab?",
+      clearFailed: "The captured items could not be cleared. Try again.",
       sourceReel: "Reel",
       sourceStory: "Story",
       sourceHighlight: "Highlight",
@@ -559,17 +560,11 @@ import {
       kindImage: "Image",
       kindAudio: "Audio",
       errNoAudioTrack: "This video has no audio track.",
-      errMergeTimedOut: "The merge timed out. Retry the download.",
       errMergeFailed: "The merge failed. Retry the download.",
       errDownloadFailed: "The download failed. Retry it.",
       errInvalidTab: "No valid tab for this download.",
       fatalStartup: "MediaDownloader could not start on this browser ({message}). It needs a Chromium browser with the storage and tabs APIs. Use Chrome or Edge.",
       fatalStartupVersion: " [v{version}]",
-      overlayDownload: "Download",
-      overlayPickQuality: "Choose a resolution",
-      overlayWorking: "Saving\u2026",
-      overlayDone: "Saved",
-      overlayFailed: "Download failed",
       ariaSetTabs: "Settings pages",
       tabGeneral: "General",
       tabLook: "Look",
@@ -688,7 +683,7 @@ import {
       nowVideoPreparing: "Preparando el video…",
       nowVideoError: "No se pudo reproducir el video. Intenta de nuevo o elige otra resolución.",
       nowEmptyTitle: "Ningún medio seleccionado",
-      nowEmptyBody: "Abre una foto o reproduce un vídeo en esta pestaña para verlo aquí.",
+      nowEmptyBody: "Abre una foto o reproduce un video en esta pestaña para verlo aquí.",
       nowEmptyPromise: "Las capturas se procesan en este navegador. Solo se descargan archivos cuando eliges guardar.",
       privacyLink: "Política de privacidad",
       consentTitle: "Detecta fotos y videos en Facebook",
@@ -727,7 +722,7 @@ import {
       onThisTabOne: "1 en esta pesta\xF1a",
       filesCount: "{n} archivos",
       filesCountOne: "1 archivo",
-      openFolder: "Abrir carpeta",
+      openFolder: "Abrir Descargas",
       scrollForMore: "Despl\xE1zate para ver m\xE1s",
       filterAll: "Todo",
       filterVideos: "Videos",
@@ -749,7 +744,7 @@ import {
       badgeOnDisk: "En disco",
       availableResolution: "Disponible: {resolution}",
       badgeCaptureGone: "Captura expirada",
-      titleRevealFolder: "Mostrar en la carpeta",
+      titleRevealFolder: "Abrir la carpeta de descargas",
       libraryEmptyTitle: "Nada capturado a\xFAn",
       libraryEmptyBody: "Abre una pesta\xF1a de Facebook y despl\xE1zate. Las capturas aparecen aqu\xED.",
       savedEmptyTitle: "Sin descargas a\xFAn",
@@ -823,6 +818,7 @@ import {
       resNone: "Cualquiera",
       maxUnlimited: "Sin l\xEDmite",
       confirmClearPrompt: "\xBFVaciar todos los elementos capturados de esta pesta\xF1a?",
+      clearFailed: "No se pudieron vaciar los elementos capturados. Int\xE9ntalo de nuevo.",
       sourceReel: "Reel",
       sourceStory: "Historia",
       sourceHighlight: "Destacada",
@@ -832,17 +828,11 @@ import {
       kindImage: "Imagen",
       kindAudio: "Audio",
       errNoAudioTrack: "Este video no tiene pista de audio.",
-      errMergeTimedOut: "La uni\xF3n de pistas tard\xF3 demasiado. Vuelve a intentar la descarga.",
       errMergeFailed: "Fall\xF3 la uni\xF3n de pistas. Vuelve a intentar la descarga.",
       errDownloadFailed: "Fall\xF3 la descarga. Vuelve a intentarla.",
       errInvalidTab: "No hay una pesta\xF1a v\xE1lida para esta descarga.",
       fatalStartup: "MediaDownloader no pudo iniciarse en este navegador ({message}). Necesita un navegador Chromium con las API de almacenamiento y pestañas. Usa Chrome o Edge.",
       fatalStartupVersion: " [v{version}]",
-      overlayDownload: "Descargar",
-      overlayPickQuality: "Elige una resoluci\xF3n",
-      overlayWorking: "Guardando\u2026",
-      overlayDone: "Guardado",
-      overlayFailed: "Fall\xF3 la descarga",
       ariaSetTabs: "P\xE1ginas de ajustes",
       tabGeneral: "General",
       tabLook: "Aspecto",
@@ -973,139 +963,6 @@ import {
     return loadLang();
   }
 
-  var CONTEXTS = {
-    hook: true,
-    content: true,
-    worker: true,
-    panel: true,
-    offscreen: true
-  };
-  var DIAG_EVENT_MAX = 400;
-  var MAX_DATA_KEYS = 12;
-  var MAX_STRING = 200;
-  var MAX_EV_NAME = 48;
-  function createEventRing(max) {
-    const events = [];
-    let dropped = 0;
-    return {
-      get length() {
-        return events.length;
-      },
-      push(event) {
-        events.push(event);
-        if (events.length > max) {
-          events.shift();
-          dropped += 1;
-        }
-      },
-      /** Put already-drained events back at the front after a failed write, so the
-       *  retained trace keeps its order. Not re-bounded here: the next push trims, and
-       *  it trims the old end — which is the right one to lose. */
-      requeue(retained) {
-        events.unshift(...retained.slice(-max));
-      },
-      clear() {
-        events.length = 0;
-        dropped = 0;
-      },
-      drain(ctx, extra) {
-        const out = events.splice(0, events.length);
-        if (dropped > 0) {
-          out.unshift({ at: Date.now(), ctx, ev: "logOverflow", lvl: "warn", data: { dropped, ...extra } });
-          dropped = 0;
-        }
-        return out;
-      }
-    };
-  }
-  var context = "content";
-  var ring = createEventRing(DIAG_EVENT_MAX);
-  function setDiagContext(ctx) {
-    context = ctx;
-  }
-  function clampString(value, max) {
-    return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
-  }
-  function redactUrl(raw) {
-    if (typeof raw !== "string" || raw.length === 0) return "";
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return clampString(parsed.protocol + "…", 160);
-      // The origin is useful for diagnostics; paths, query tokens and fragments
-      // can identify a profile or grant access to a signed media URL.
-      return clampString(parsed.protocol + "//" + parsed.host + (parsed.pathname === "/" ? "/" : "/…"), 160);
-    } catch {
-      return raw.startsWith("/") ? "/…" : "[url]";
-    }
-  }
-  function diagnosticString(key, value) {
-    if (/^(?:url|src|video|audio)$/i.test(key)) return redactUrl(value);
-    if (/^(?:file|filename)$/i.test(key)) return "[file]";
-    if (/^(?:id|token|password|cookie|authorization|secret)$/i.test(key)) return "[redacted]";
-    return clampString(value.replace(/https?:\/\/[^\s"'<>)\]]+/g, (url) => redactUrl(url)), MAX_STRING);
-  }
-  function clampData(raw) {
-    if (raw == null) return void 0;
-    const out = {};
-    let keys = 0;
-    for (const [key, value] of Object.entries(raw)) {
-      if (keys >= MAX_DATA_KEYS) break;
-      if (value === void 0 || value === null) continue;
-      if (typeof value === "string") out[clampString(key, 32)] = diagnosticString(key, value);
-      else if (typeof value === "number" && Number.isFinite(value)) out[clampString(key, 32)] = value;
-      else if (typeof value === "boolean") out[clampString(key, 32)] = value;
-      else continue;
-      keys += 1;
-    }
-    return keys > 0 ? out : void 0;
-  }
-  function diagLog(ev, data, lvl) {
-    const event = { at: Date.now(), ctx: context, ev: clampString(ev, MAX_EV_NAME) };
-    if (lvl != null) event.lvl = lvl;
-    const clean = clampData(data);
-    if (clean != null) event.data = clean;
-    ring.push(event);
-  }
-  var EMBEDDED_URL = /https?:\/\/[^\s"'<>)\]]+/g;
-  function errorText(error) {
-    const redactEmbedded = (text) => clampString(text.replace(EMBEDDED_URL, (url) => redactUrl(url)), MAX_STRING);
-    if (error instanceof Error) return redactEmbedded(`${error.name}: ${error.message}`);
-    if (typeof error === "string") return redactEmbedded(error);
-    try {
-      return redactEmbedded(String(error));
-    } catch {
-      return "unknown error";
-    }
-  }
-  function diagError(ev, error, data) {
-    console.error(`[MediaDownloader] ${ev}`, errorText(error));
-    diagLog(ev, { ...data, error: errorText(error) }, "error");
-  }
-  function diagLogDrain() {
-    return ring.drain(context);
-  }
-  function sanitizeDiagEvents(raw, max = DIAG_EVENT_MAX) {
-    if (!Array.isArray(raw)) return [];
-    const out = [];
-    for (const entry of raw) {
-      if (out.length >= max) break;
-      if (entry == null || typeof entry !== "object") continue;
-      const candidate = entry;
-      if (typeof candidate.at !== "number" || !Number.isFinite(candidate.at) || candidate.at < 0 || candidate.at > 864e13) continue;
-      if (typeof candidate.ctx !== "string" || !Object.prototype.hasOwnProperty.call(CONTEXTS, candidate.ctx)) continue;
-      if (typeof candidate.ev !== "string" || candidate.ev.length === 0) continue;
-      const event = {
-        at: Math.floor(candidate.at),
-        ctx: candidate.ctx,
-        ev: clampString(candidate.ev, MAX_EV_NAME)
-      };
-      if (candidate.lvl === "warn" || candidate.lvl === "error") event.lvl = candidate.lvl;
-      const data = candidate.data != null && typeof candidate.data === "object" && !Array.isArray(candidate.data) ? clampData(candidate.data) : void 0;
-      if (data != null) event.data = data;
-      out.push(event);
-    }
-    return out;
-  }
   function withTimeout(p, ms, message) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(message)), ms);
@@ -1121,129 +978,18 @@ import {
       );
     });
   }
-  function createChainLock() {
-    let chain = Promise.resolve();
-    return function withLock(task) {
-      const run = chain.then(task);
-      chain = run.then(
-        () => void 0,
-        () => void 0
-      );
-      return run;
-    };
-  }
-  function keyedSerialQueue() {
-    const chains = new Map();
-    return (key, task, onError) => {
-      const run = (chains.get(key) ?? Promise.resolve()).then(task);
-      const settled = run.catch(onError);
-      chains.set(key, settled);
-      void settled.then(() => {
-        if (chains.get(key) === settled) chains.delete(key);
-      });
-      return settled;
-    };
-  }
-  function serialQueue() {
-    const lane = keyedSerialQueue();
-    return (task, onError) => lane(0, task, onError);
-  }
   function exponentialBackoffMs(attempt, baseMs, capMs) {
     const exponent = Math.min(Math.max(0, attempt), 5);
     return Math.min(capMs, baseMs * 2 ** exponent);
   }
 
-  var LOG_KEY = "diag_log";
-  var enqueueLog = serialQueue();
-  var DIAG_LOG_MAX_EVENTS = 2e3;
-  var DIAG_LOG_MAX_BYTES = 700 * 1024;
-  function trimDiagLog(events) {
-    const out = events.length > DIAG_LOG_MAX_EVENTS ? events.slice(events.length - DIAG_LOG_MAX_EVENTS) : events;
-    const sizes = out.map((event) => JSON.stringify(event).length);
-    let total = 2;
-    for (const size of sizes) total += size + 1;
-    if (sizes.length > 0) total -= 1;
-    let start = 0;
-    while (start < out.length && total > DIAG_LOG_MAX_BYTES) {
-      total -= sizes[start] + 1;
-      start++;
-    }
-    return start === 0 ? out : out.slice(start);
+  // The worker owns the rest of the Facebook log. A panel that cannot start leaves its mark here.
+  async function recordPanelFailure() {
+    const { diag_log_panel: rows = [] } = await chrome.storage.local.get("diag_log_panel");
+    const failure = { at: Date.now(), ctx: "panel", ev: "panel init failed", lvl: "error" };
+    await chrome.storage.local.set({ diag_log_panel: [...rows.slice(-49), failure] });
   }
-  function addDiagEvents(events) {
-    return enqueueLog(
-      async () => {
-        const clean = sanitizeDiagEvents(events, DIAG_LOG_MAX_EVENTS);
-        if (clean.length === 0) return;
-        const stored = sanitizeDiagEvents((await chrome.storage.local.get(LOG_KEY))[LOG_KEY], DIAG_LOG_MAX_EVENTS);
-        await chrome.storage.local.set({ [LOG_KEY]: trimDiagLog([...stored, ...clean]) });
-      },
-      (err) => console.error("[MediaDownloader] diag log write failed", err)
-    );
-  }
-  var CONTROL_HEADROOM_KEY = "capture_control_headroom_v1";
-  var CONTROL_HEADROOM_BYTES = 512 * 1024;
-  var CONTROL_HEADROOM_MIN_BYTES = 128 * 1024;
-  var CONTROL_HEADROOM = "0".repeat(CONTROL_HEADROOM_BYTES);
-  var CONTROL_HEADROOM_MIN = "0".repeat(CONTROL_HEADROOM_MIN_BYTES);
   var readKey = async (key, fallback) => (await chrome.storage.session.get(key))[key] ?? fallback;
-  var logWriteError = (label) => (err) => {
-    console.error(`[MediaDownloader] ${label} write failed`, err);
-  };
-  function isStorageQuotaError(err) {
-    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    return /quota|QUOTA_BYTES|MAX_(?:WRITE|SUSTAINED_WRITE|ITEMS)/i.test(detail);
-  }
-  var withHeadroomLock = createChainLock();
-  async function restoreControlHeadroom() {
-    try {
-      await chrome.storage.session.set({ [CONTROL_HEADROOM_KEY]: CONTROL_HEADROOM });
-      return;
-    } catch {
-    }
-    try {
-      await chrome.storage.session.set({ [CONTROL_HEADROOM_KEY]: CONTROL_HEADROOM_MIN });
-    } catch {
-    }
-  }
-  async function writeCaptureState(values, options = {}) {
-    let failure;
-    try {
-      await chrome.storage.session.set(values);
-      return;
-    } catch (err) {
-      failure = err;
-    }
-    if (!isStorageQuotaError(failure) && options.retryTransient !== false) {
-      try {
-        await chrome.storage.session.set(values);
-        return;
-      } catch (err) {
-        failure = err;
-      }
-    }
-    if (!isStorageQuotaError(failure)) throw failure;
-    if (options.compactValues != null) {
-      try {
-        await chrome.storage.session.set(options.compactValues);
-        return;
-      } catch (err) {
-        failure = err;
-        if (!isStorageQuotaError(failure)) throw failure;
-      }
-    }
-    const criticalValues = options.compactValues ?? values;
-    try {
-      await withHeadroomLock(async () => {
-        await chrome.storage.session.set({ [CONTROL_HEADROOM_KEY]: "", ...criticalValues });
-        await restoreControlHeadroom();
-      });
-      return;
-    } catch (err) {
-      failure = err;
-    }
-    throw failure;
-  }
 
   var savedKey = (tabId2) => `saved_${tabId2}`;
   var SAVED_THUMB_MAX = 1024;
@@ -1314,56 +1060,8 @@ import {
     const story = durableStoryMarkPortion(ref?.mark);
     return ref?.hasVideo === true && story != null ? `story:${story}` : void 0;
   }
-  var PLAYING_PIN_GROUP_MAX = 8;
-  var playingPinKey = (tabId2) => `playing_pin_${tabId2}`;
-  function sanitizePlayingMediaPin(value) {
-    if (value == null || typeof value !== "object") return null;
-    const pin = value;
-    if (typeof pin.identity !== "string" || pin.identity.length === 0 || pin.identity.length > 8192) return null;
-    if (!Array.isArray(pin.groups)) return null;
-    if (typeof pin.playingAt !== "number" || !Number.isFinite(pin.playingAt) || pin.playingAt < 0) return null;
-    const groups = [...new Set(pin.groups.filter((group) => typeof group === "string" && group.length <= 512))].slice(0, PLAYING_PIN_GROUP_MAX);
-    return groups.length > 0 ? { identity: pin.identity, groups, playingAt: pin.playingAt } : null;
-  }
-  async function getPlayingMediaPin(tabId2) {
-    return sanitizePlayingMediaPin(await readKey(playingPinKey(tabId2), null));
-  }
-  var enqueueCaptureState = keyedSerialQueue();
   async function getFacebookTheme(tabId2) {
     return normalizeFacebookThemeRef(await readKey(facebookThemeKey(tabId2), null)) ?? null;
-  }
-  var withRetentionSnapshotLock = createChainLock();
-  function setPlayingMediaPin(tabId2, identity, groups, playingAt, receivedAt) {
-    if (receivedAt !== void 0 && (!Number.isFinite(receivedAt) || playingTimestampIsFutureEpoch(playingAt, receivedAt))) {
-      return Promise.resolve(false);
-    }
-    const pin = sanitizePlayingMediaPin({ identity, groups: [...groups], playingAt });
-    if (pin == null) return Promise.resolve(false);
-    let completed = false;
-    return enqueueCaptureState(
-      tabId2,
-      async () => {
-        if (receivedAt !== void 0 && playingTimestampIsFutureEpoch(pin.playingAt, Date.now())) return;
-        await withRetentionSnapshotLock(async () => {
-          if (playingRetentionIdentity(await getPlaying(tabId2)) !== pin.identity) {
-            completed = true;
-            return;
-          }
-          const current = await getPlayingMediaPin(tabId2);
-          if (current != null && current.playingAt > pin.playingAt) {
-            completed = true;
-            return;
-          }
-          if (current?.identity === pin.identity && current.playingAt === pin.playingAt && current.groups.length === pin.groups.length && current.groups.every((group, index) => group === pin.groups[index])) {
-            completed = true;
-            return;
-          }
-          await writeCaptureState({ [playingPinKey(tabId2)]: pin }, { retryTransient: false });
-          completed = true;
-        });
-      },
-      logWriteError("playing pin")
-    ).then(() => completed);
   }
   // Keep at most the active tab's normalized records between playback updates.
   let activeMedia;
@@ -1438,49 +1136,6 @@ import {
   async function readBindRecord(tabId2) {
     return parseBindRecord(await readKey(bindKey(tabId2), null));
   }
-  function sameBindState(left, right) {
-    return left != null && JSON.stringify(left) === JSON.stringify(right);
-  }
-  function persistBindings(tabId2, request) {
-    const state = sanitizeBindState(request.state);
-    if (!isCounter(request.generation) || !isCounter(request.baseRevision) || state == null) {
-      return Promise.reject(new TypeError("Invalid binding persistence request."));
-    }
-    let result;
-    let failure;
-    return enqueueCaptureState(
-      tabId2,
-      async () => {
-        const current = await readBindRecord(tabId2);
-        if (current.generation !== request.generation) {
-          result = { ok: false, conflict: true, record: current };
-          return;
-        }
-        if (current.revision === request.baseRevision + 1 && sameBindState(current.state, state)) {
-          result = { ok: true, generation: current.generation, revision: current.revision };
-          return;
-        }
-        if (current.revision !== request.baseRevision) {
-          result = { ok: false, conflict: true, record: current };
-          return;
-        }
-        const next = {
-          version: BIND_VERSION,
-          generation: current.generation,
-          revision: current.revision + 1,
-          state
-        };
-        await writeCaptureState({ [bindKey(tabId2)]: next });
-        result = { ok: true, generation: next.generation, revision: next.revision };
-      },
-      (error) => {
-        failure = error;
-      }
-    ).then(() => {
-      if (failure !== void 0) throw failure;
-      return result;
-    });
-  }
   function getBindRecord(tabId2) {
     return readBindRecord(tabId2);
   }
@@ -1536,22 +1191,14 @@ import {
       groups: orderedGroups,
       playingAt
     };
-    if (typeof chrome.runtime?.sendMessage === "function") {
-      try {
-        const response = await withTimeout(
-          chrome.runtime.sendMessage(message),
-          PIN_ACK_TIMEOUT_MS,
-          "Playing pin acknowledgement timed out."
-        );
-        if (response?.ok === true) {
-          confirmedPinWrites.set(tid, signature);
-        }
-      } catch {
-      }
-      return;
-    }
-    if (await setPlayingMediaPin(tid, identity, orderedGroups, playingAt)) {
-      confirmedPinWrites.set(tid, signature);
+    try {
+      const response = await withTimeout(
+        chrome.runtime.sendMessage(message),
+        PIN_ACK_TIMEOUT_MS,
+        "Playing pin acknowledgement timed out."
+      );
+      if (response?.ok === true) confirmedPinWrites.set(tid, signature);
+    } catch {
     }
   }
   var BIND_ACK_TIMEOUT_MS = 5e3;
@@ -1593,9 +1240,6 @@ import {
       markBind: strip(markBind)
     });
   }
-  function sameBindingState(left, right) {
-    return JSON.stringify(left) === JSON.stringify(right);
-  }
   function dropBindingMemory(tid) {
     const prefix = `${tid}:`;
     for (const m of [coverBind, groupCover, markBind, bindDisagree]) {
@@ -1627,15 +1271,11 @@ import {
       baseRevision: snapshot.baseRevision,
       state: snapshot.state
     };
-    if (typeof chrome.runtime?.sendMessage === "function") {
-      return await withTimeout(
-        chrome.runtime.sendMessage(message),
-        BIND_ACK_TIMEOUT_MS,
-        "Binding acknowledgement timed out."
-      );
-    }
-    const result = await persistBindings(tid, message);
-    return result.ok ? result : { ok: false, retryable: true, error: "Binding revision conflict.", conflict: result.record };
+    return await withTimeout(
+      chrome.runtime.sendMessage(message),
+      BIND_ACK_TIMEOUT_MS,
+      "Binding acknowledgement timed out."
+    );
   }
   async function pumpBindings(tid) {
     const outbox = bindingOutbox.get(tid);
@@ -1645,6 +1285,12 @@ import {
       generation: outbox.generation,
       baseRevision: outbox.revision
     };
+    const encoded = JSON.stringify(snapshot.state);
+    // Playback endorses the same bindings every two seconds.
+    if (encoded === outbox.saved) {
+      outbox.dirty = false;
+      return;
+    }
     outbox.inFlight = snapshot;
     let ack;
     try {
@@ -1656,8 +1302,9 @@ import {
     if (ack?.ok === true) {
       outbox.generation = ack.generation;
       outbox.revision = ack.revision;
+      outbox.saved = encoded;
       outbox.retry = 0;
-      outbox.dirty = !sameBindingState(bindingState(tid), snapshot.state);
+      outbox.dirty = JSON.stringify(bindingState(tid)) !== encoded;
       if (outbox.dirty) retryBindings(tid, outbox);
       return;
     }
@@ -1667,6 +1314,7 @@ import {
         dropBindingMemory(tid);
         outbox.generation = current.generation;
         outbox.revision = current.revision;
+        outbox.saved = void 0;
         outbox.dirty = false;
         outbox.retry = 0;
         return;
@@ -1676,6 +1324,7 @@ import {
       restoreBindingState(tid, current.state);
       restoreBindingState(tid, local);
       outbox.revision = current.revision;
+      outbox.saved = JSON.stringify(current.state);
     }
     retryBindings(tid, outbox);
   }
@@ -1689,6 +1338,7 @@ import {
     const outbox = ensureBindingOutbox(tid);
     outbox.generation = record.generation;
     outbox.revision = record.revision;
+    outbox.saved = JSON.stringify(record.state);
     outbox.dirty = false;
     outbox.retry = 0;
   }
@@ -1959,14 +1609,13 @@ import {
     const bestOtherProvenBeforeCapture = bestOther != null && (fetchSustainedAt.get(bestOther) ?? Infinity) < firstUnmatchedTrackAt;
     const prevNewest = prev != null ? Math.max(0, ...[...prev.keys].map((k) => fetchNewest.get(k) ?? 0)) : 0;
     const prevStreaming = prev != null && now - prevNewest < FETCH_FRESH_MS;
-    let pinWrite;
     const endorse = (keys, domGrade = false) => {
       lastLive.set(tid, { keys, at: now, seenActive: activeSig });
       emptiedUnder.delete(tid);
       const retentionIdentity = playingRetentionIdentity(ref);
       const strongForRetention = domGrade || [...keys].every((group) => hasSlideStreamEvidence(group));
       if (retentionIdentity != null && strongForRetention && ref != null) {
-        pinWrite = persistPlayingPin(tid, retentionIdentity, keys, ref.at);
+        void persistPlayingPin(tid, retentionIdentity, keys, ref.at);
       }
       if (keys.size !== 1 || ref?.hasVideo !== true) return;
       const g = keys.values().next().value;
@@ -2027,7 +1676,6 @@ import {
       if (i.kind !== "video") return domMatch(i, g, NO_KEYS);
       return domLive.has(g) || stickyKeys != null && stickyKeys.has(g);
     });
-    if (pinWrite != null) await pinWrite;
     return selected2;
   }
 
@@ -2151,10 +1799,12 @@ import {
     const bg = document.createElement("img");
     bg.className = "thumb-bg";
     bg.alt = "";
+    bg.draggable = false;
     if (options.lazy) bg.loading = "lazy";
     bg.addEventListener("error", () => bg.remove());
     const img = document.createElement("img");
     img.alt = "";
+    img.draggable = false;
     if (options.lazy) img.loading = "lazy";
     img.addEventListener("load", () => {
       applyMediaFit(img, container);
@@ -2274,6 +1924,11 @@ import {
   }
 
   var pendingDashJobKey = null;
+  function downloadError(error, fallback) {
+    const message = error?.message;
+    if (!message) return t(fallback);
+    return getLang() === "es" ? globalThis.mediaDownloaderFacebookError(message) ?? t(fallback) : message;
+  }
   async function startDashDownload(tid, item, receipt, settings2, forceSaveAs) {
     const audioUrl = item.audioUrl;
     if (audioUrl == null) return t("errNoAudioTrack");
@@ -2296,11 +1951,11 @@ import {
       const r = await waitForDownloadJob(send, accepted, void 0, (progress) => {
         if (pendingDashJobKey === key && tabId === tid) updateMuxProgress(progress);
       });
-      if (!r?.ok) throw new Error(r?.error || t("errMergeFailed"));
+      if (!r?.ok) throw new Error(r?.error);
       return null;
     } catch (e) {
       console.error("[MediaDownloader]", e);
-      return e?.message || t("errMergeFailed");
+      return downloadError(e, "errMergeFailed");
     } finally {
       if (pendingDashJobKey === key) pendingDashJobKey = null;
     }
@@ -2317,11 +1972,11 @@ import {
         receipt
       });
       const response = await waitForDownloadJob(send, accepted);
-      if (!response?.ok) throw new Error(response?.error || t("errDownloadFailed"));
+      if (!response?.ok) throw new Error(response?.error);
       return null;
     } catch (e) {
       console.error("[MediaDownloader]", e);
-      return e?.message || t("errDownloadFailed");
+      return downloadError(e, "errDownloadFailed");
     }
   }
   async function downloadOne(tid, item, receipt, settings2, saveAs = false) {
@@ -2984,7 +2639,8 @@ import {
     if (focusedCardId == null) return;
     const card = keyboardCard();
     if (card == null) {
-      focusedCardId = void 0;
+      // The list only mounts the rows on screen; a card scrolled away is still the current one.
+      if (!visibleCards.some((visible) => visible.id === focusedCardId)) focusedCardId = void 0;
       return;
     }
     if (document.activeElement === document.body) card.focus({ preventScroll: true });
@@ -2995,6 +2651,10 @@ import {
     return el.isContentEditable === true || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   }
   function setupPanelKeys(inputs) {
+    byId("list").addEventListener("focusin", (e) => {
+      const id = e.target.closest(".tile[data-card-id]")?.dataset.cardId;
+      if (id != null) focusedCardId = id;
+    });
     document.addEventListener("keydown", (e) => {
       if (e.target?.tagName === "VIDEO" || (e.target?.id === "now-play" && (e.key === " " || e.key === "Enter"))) return;
       if (!inputs.enabled() || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return;
@@ -3450,6 +3110,8 @@ import {
       dl.textContent = cardBusy.has(nowKey) ? target.audioUrl != null ? t("downloadMerging") : t("downloadSaving") : failure != null ? t("downloadRetry") : fmt("nowSave", { kind: t(COMPOSE_KEY[now.kind]) });
       if (failure == null) dl.removeAttribute("title");
       else dl.title = failure;
+      byId("now-error").hidden = failure == null;
+      byId("now-error").textContent = failure ?? "";
     };
     quality.hidden = now.kind !== "video";
     const qcount = byId("now-qcount");
@@ -3514,7 +3176,10 @@ import {
       controls.onQualityCommitted();
     };
     byId("now-dest").textContent = t(controls.subfolder ? "savesToFolder" : "savesToRoot");
-    byId("now-saveas").onclick = () => controls.onDownload(now.id, target, true);
+    byId("now-saveas").setAttribute("aria-disabled", String(controls.downloadsDisabled));
+    byId("now-saveas").onclick = () => {
+      if (!controls.downloadsDisabled) controls.onDownload(now.id, target, true);
+    };
     dl.onclick = () => {
       if (controls.downloadsDisabled) return;
       controls.onDownload(now.id, target);
@@ -3874,6 +3539,7 @@ import {
     if (queue.length === 0) return;
     const btn = byId("bulk-dl");
     bulkRunning = true;
+    document.documentElement.dataset.bulk = "";
     bulkTab = tid;
     queueRemaining = queue.length;
     btn.disabled = true;
@@ -3882,6 +3548,9 @@ import {
     try {
       for (const [i, { id, item, receipt }] of queue.entries()) {
         queueRemaining = queue.length - i;
+        muxPhase = void 0;
+        muxBytes = 0;
+        paintNowProgress();
         if (bulkTab === tabId) paintStatusPill(view === "now" && anyLiveCards);
         if (bulkTab === tabId && view !== "now") {
           btn.textContent = fmt("bulkBusy", { i: i + 1, n: queue.length });
@@ -3892,6 +3561,7 @@ import {
       }
     } finally {
       bulkRunning = false;
+      delete document.documentElement.dataset.bulk;
       bulkTab = void 0;
       queueRemaining = 0;
       for (const id of done) {
@@ -4070,11 +3740,8 @@ import {
     const nowSig = now == null ? "none" : `${now.id}|${now.source}|${now.thumbUrl ?? ""}|${now.durationSec ?? ""}|${now.pieces}|${now.kind}|${now.options.map((o) => `${o.id}:${o.url}:${o.audioUrl ?? ""}:${now.previewAudio?.get(o.id) ?? ""}:${o.dash ? 1 : 0}:${o.width ?? ""}x${o.height ?? ""}`).join("~")}|${cardBusy.has(tabKey(tid, now.id)) ? 1 : 0}|${failReason.has(tabKey(tid, now.id)) ? 1 : 0}`;
     const sig = [
       view,
-      mediaFilter,
-      mediaQuery,
-      mediaSort,
-      String(totalCount),
-      JSON.stringify(filterCounts),
+      // The filters and their counts are not on screen in the Now view.
+      view === "now" ? "" : JSON.stringify([mediaFilter, mediaQuery, mediaSort, totalCount, filterCounts]),
       getLang(),
       String(offscreenAvailable),
       // The whole busy predicate, not just bulkRunning: every download button gates on
@@ -4097,6 +3764,7 @@ import {
     ].join("\n");
     visibleCards = gridCards2;
     if (sig === lastRenderSig) {
+      lastCheapSig = cheapSig;
       if (pruned) paintTray();
       renderBlockedSince = 0;
       return;
@@ -4338,11 +4006,10 @@ import {
       const v = chrome.runtime?.getManifest?.().version;
       el.textContent = fmt("fatalStartup", { message: e?.message ?? String(e) }) + (v ? fmt("fatalStartupVersion", { version: v }) : "");
     }
-    diagError("panel init failed", e);
-    void addDiagEvents(diagLogDrain()).catch(() => {
+    console.error("[MediaDownloader] panel init failed", e);
+    void recordPanelFailure().catch(() => {
     });
   }
-  setDiagContext("panel");
   // Window resolution may finish after DOMContentLoaded in the toolbar popup.
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
   else void init();
@@ -4480,15 +4147,19 @@ import {
       byId("bulk-dl").addEventListener("click", () => void runBulk());
       byId("clear").addEventListener("click", async () => {
         if (settings.confirmClear && !window.confirm(t("confirmClearPrompt"))) return;
-        selected.clear();
-        if (tabId !== void 0) {
-          pruneTabState(tabId);
-          try {
-            await chrome.runtime.sendMessage({ type: globalThis.mdMessages.FB_CLEAR_TAB, tabId });
-          } catch (e) {
+        const tid = tabId;
+        if (tid !== void 0) {
+          const response = await chrome.runtime.sendMessage({ type: globalThis.mdMessages.FB_CLEAR_TAB, tabId: tid }).catch((e) => {
             console.error("[MediaDownloader]", e);
+          });
+          if (!response?.ok) {
+            window.alert(t("clearFailed"));
+            return;
           }
+          pruneTabState(tid);
+          if (tid !== tabId) return;
         }
+        selected.clear();
         invalidateRenderCache();
         await render();
       });
@@ -4528,15 +4199,21 @@ import {
       });
       if (tabId !== void 0) await loadBindings(tabId);
       chrome.tabs.onRemoved.addListener((id) => {
-        if (tabId === id) setTrackedTab(undefined);
+        const tracked = tabId === id;
+        if (tracked) setTrackedTab(undefined);
         purgeTabBindings(id);
         pruneTabState(id);
+        if (tracked) {
+          invalidateRenderCache();
+          void render();
+        }
       });
       chrome.storage.local.onChanged.addListener((changes) => {
         const next = changes[LANG_KEY]?.newValue;
         if (!settings.followBrowserLang && (next === "en" || next === "es") && next !== getLang()) {
           setLang(next);
           localize();
+          reflectSettings(settings);
           void render();
         }
         if ("settings" in changes) {

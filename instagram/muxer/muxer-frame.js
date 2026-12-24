@@ -32,7 +32,11 @@ function extractTrack(sourceBuffer, kind) {
                 samples.push(...batch);
                 if (!resolved && samples.length >= expectedSamples) {
                     resolved = true;
-                    resolve({ track, sampleEntry, samples });
+                    resolve({
+                        track, sampleEntry, samples,
+                        edits: sourceTrack.edts?.elst?.entries,
+                        movieTimescale: file.moov.mvhd.timescale,
+                    });
                 }
             };
             file.setExtractionOptions(track.id, null, { nbSamples: 1000, rapAlignment: false });
@@ -45,15 +49,15 @@ function extractTrack(sourceBuffer, kind) {
 }
 
 function getMediaDuration(source) {
-    const firstDts = Math.min(...source.samples.map((sample) => sample.dts));
-    return Math.max(...source.samples.map((sample) => sample.dts + sample.duration)) - firstDts;
+    const last = source.samples.at(-1);
+    return last.dts + last.duration - source.samples[0].dts;
 }
 
 function addOutputTrack(output, source, id, movieTimescale) {
     const { track, sampleEntry } = source;
     const isVideo = Boolean(track.video);
     const mediaDuration = getMediaDuration(source);
-    return output.addTrack({
+    const trackId = output.addTrack({
         id,
         type: sampleEntry.type,
         timescale: track.timescale,
@@ -68,21 +72,26 @@ function addOutputTrack(output, source, id, movieTimescale) {
         samplesize: track.audio?.sample_size,
         description_boxes: sampleEntry.boxes,
     });
+    copyEdits(output.getTrackById(trackId), source, movieTimescale);
+    return trackId;
 }
 
-function addCopiedSample(output, trackId, sample) {
-    output.addSample(trackId, sample.data, {
-        duration: sample.duration,
-        cts: sample.cts,
-        dts: sample.dts,
-        is_sync: sample.is_sync,
-        is_leading: sample.is_leading,
-        depends_on: sample.depends_on,
-        is_depended_on: sample.is_depended_on,
-        has_redundancy: sample.has_redundancy,
-        degradation_priority: sample.degradation_priority,
-        subsamples: sample.subsamples,
-    });
+// Edit lists skip encoder priming and reordering delays. Without them the
+// audio and video start at slightly different times.
+function copyEdits(outputTrack, { edits, samples, track, movieTimescale: sourceTimescale }, movieTimescale) {
+    const entries = edits?.filter((edit) => edit.segment_duration || edit.media_time >= 0);
+    if (!entries?.length) return;
+    const presentationEnd = samples.reduce((end, sample) => Math.max(end, sample.cts + sample.duration), 0);
+    const elst = outputTrack.addBox(new BoxParser.box.edts()).addBox(new BoxParser.box.elst());
+    elst.version = elst.flags = 0;
+    outputTrack.boxes.splice(1, 0, outputTrack.boxes.pop());
+    // Fragmented files may leave the duration at zero: the whole track.
+    elst.entries = entries.map((edit) => ({
+        ...edit,
+        segment_duration: edit.segment_duration
+            ? Math.round((edit.segment_duration * movieTimescale) / sourceTimescale)
+            : Math.round(((presentationEnd - edit.media_time) * movieTimescale) / track.timescale),
+    }));
 }
 
 function runLengthEncode(values) {
@@ -164,15 +173,6 @@ function createFlatMediaBlob(output, tracks) {
         const samples = tracksById.get(chunk.trackId).samples;
         for (let index = chunk.start; index <= chunk.end; index++) mediaSize += samples[index].data.byteLength;
     }
-    const mediaData = new Uint8Array(mediaSize);
-    let mediaOffset = 0;
-    for (const chunk of chunks) {
-        const samples = tracksById.get(chunk.trackId).samples;
-        for (let index = chunk.start; index <= chunk.end; index++) {
-            mediaData.set(samples[index].data, mediaOffset);
-            mediaOffset += samples[index].data.byteLength;
-        }
-    }
     for (const track of tracks) configureSampleTable(output, track, chunksByTrack.get(track.id));
     const mediaDataStart = output.getBuffer().buffer.byteLength + 8;
     for (const track of tracks) {
@@ -181,10 +181,16 @@ function createFlatMediaBlob(output, tracks) {
     }
     output.moofs = [];
     output.mdats = [];
-    const mdat = new BoxParser.box.mdat();
-    mdat.data = mediaData;
-    output.addBox(mdat);
-    return new Blob([output.getBuffer().buffer], { type: 'video/mp4' });
+    // Hand the samples straight to the Blob instead of building a second copy.
+    const mdat = new DataView(new ArrayBuffer(8));
+    mdat.setUint32(0, mediaSize + 8);
+    mdat.setUint32(4, 0x6d646174);
+    const parts = [output.getBuffer().buffer, mdat];
+    for (const chunk of chunks) {
+        const samples = tracksById.get(chunk.trackId).samples;
+        for (let index = chunk.start; index <= chunk.end; index++) parts.push(samples[index].data);
+    }
+    return new Blob(parts, { type: 'video/mp4' });
 }
 
 async function fetchTrack(url) {
@@ -262,10 +268,6 @@ async function createMuxedBlob(videoUrl, audioUrl, reportProgress) {
     const movieTimescale = videoSource.track.timescale;
     const videoId = addOutputTrack(output, videoSource, 1, movieTimescale);
     const audioId = audioSource ? addOutputTrack(output, audioSource, 2, movieTimescale) : null;
-    for (const sample of videoSource.samples) addCopiedSample(output, videoId, sample);
-    if (audioSource) {
-        for (const sample of audioSource.samples) addCopiedSample(output, audioId, sample);
-    }
     const tracks = [{ id: videoId, samples: videoSource.samples }];
     if (audioSource) tracks.push({ id: audioId, samples: audioSource.samples });
     reportProgress('Finalizing', 98);

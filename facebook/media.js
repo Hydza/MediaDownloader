@@ -301,10 +301,22 @@ export function legacyMediaId(url) {
   }
 }
 
+// Each id parses the URL several times, and every refresh asks again for the same rows.
+const derivedIds = new WeakMap();
+
+function idsOf(item) {
+  let ids = derivedIds.get(item);
+  if (ids?.url !== item.url) {
+    ids = { url: item.url, current: mediaId(item.url), legacy: legacyMediaId(item.url), historical: historicalMediaIds(item.url) };
+    derivedIds.set(item, ids);
+  }
+  return ids;
+}
+
 export function historicalAliasOwners(items) {
   const owners = new Map();
   for (const item of items) {
-    for (const alias of historicalMediaIds(item.url)) {
+    for (const alias of idsOf(item).historical) {
       const owned = owners.get(alias) ?? new Set();
       owned.add(item.id);
       owners.set(alias, owned);
@@ -323,11 +335,12 @@ export function activeMediaIds(ids) {
 }
 
 export function matchesActiveMediaId(item, active, owners) {
+  if (active.size === 0) return false;
   if (active.has(item.id)) return true;
-  if (active.has(mediaId(item.url))) return true;
-  const legacy = legacyMediaId(item.url);
+  const { current, legacy, historical } = idsOf(item);
+  if (active.has(current)) return true;
   if (legacy != null && active.has(legacy)) return true;
-  return historicalMediaIds(item.url).some((alias) => active.has(alias) && owners.get(alias)?.size === 1);
+  return historical.some((alias) => active.has(alias) && owners.get(alias)?.size === 1);
 }
 
 export function trackKey(url) {

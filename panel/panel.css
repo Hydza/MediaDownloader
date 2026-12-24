@@ -2,14 +2,14 @@
 :root {
   color-scheme:light dark;
   --paper:#f5f5fc; --surface:white; --text:#192133; --muted:#586780;
-  --line:#dfe5f0; --accent:#4834bf; --tint:#eaf0ff; --ink:#2446c8;
+  --line:#dfe5f0; --accent:#4834bf; --tint:#eaf0ff; --ink:#2446c8; --error:#a12736; --facebook:var(--md-blue); --instagram:#cb2668;
   font:14px/1.5 var(--md-font),system-ui,sans-serif;
   background:var(--paper); color:var(--text);
 }
 @media(prefers-color-scheme:dark) {
   :root {
     --paper:#12131c; --surface:#1c1e2a; --text:#f1f5f9; --muted:#acb8cc;
-    --line:#363c48; --accent:#5943d4; --tint:#293968; --ink:#b4c5ff;
+    --line:#363c48; --accent:#5943d4; --tint:#293968; --ink:#b4c5ff; --error:#ff98a5; --facebook:#75b6ff; --instagram:#ff84b5;
   }
 }
 :root[data-site="instagram"]:not([data-site-theme]) {--paper:white; --surface:var(--paper)}
@@ -26,13 +26,13 @@
   color-scheme:dark;
   --paper:var(--site-background); --surface:var(--site-surface,var(--paper));
   --text:#f5f5f5; --muted:#b0b3b8; --line:var(--site-border,#363639);
-  --accent:#4a5ff9; --tint:#293968; --ink:#b4c5ff;
+  --accent:#4a5ff9; --tint:#293968; --ink:#b4c5ff; --error:#ff98a5; --facebook:#75b6ff; --instagram:#ff84b5;
 }
 :root[data-site-theme="light"] {
   color-scheme:light;
   --paper:var(--site-background); --surface:var(--site-surface,var(--paper));
   --text:#101114; --muted:#65686c; --line:var(--site-border,#dbdbdb);
-  --accent:#4056ed; --tint:#eaf0ff; --ink:#2446c8;
+  --accent:#4056ed; --tint:#eaf0ff; --ink:#2446c8; --error:#a12736; --facebook:var(--md-blue); --instagram:#cb2668;
 }
 :root[data-site="facebook"] {--accent:var(--md-blue)}
 :root[data-site] .tools button:not(.primary) {background:var(--site-control,var(--surface))}
@@ -69,8 +69,8 @@ nav button svg{width:20px;height:20px}
 #detach{flex:0 0 36px;margin-left:3px;align-self:center;height:36px;padding:0}
 #detach svg{width:18px;height:18px}
 @media(max-width:440px){nav button[data-view]{flex-direction:column;gap:3px}}
-nav [data-view=facebook][aria-pressed=true] svg{color:light-dark(var(--md-blue),#75b6ff)}
-nav [data-view=instagram][aria-pressed=true] svg{color:light-dark(#cb2668,#ff84b5)}
+nav [data-view=facebook][aria-pressed=true] svg{color:var(--facebook)}
+nav [data-view=instagram][aria-pressed=true] svg{color:var(--instagram)}
 h1,h2,p{margin:0}
 h1{font-size:18px;letter-spacing:-.6px}
 h2{font-size:16px;letter-spacing:-.3px}
@@ -85,7 +85,7 @@ header button,.summary button{margin-left:auto;border:0;color:var(--ink)}
 .tools{padding-top:0;border-bottom:1px solid var(--line)}
 .tools button{flex:1;padding-inline:4px}
 #status:not(:empty){margin:12px 14px 0;overflow-wrap:anywhere}
-#status[data-error=true]{color:light-dark(#a12736,#ff98a5)}
+#status[data-error=true]{color:var(--error)}
 #author{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .summary button{flex-shrink:0}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(134px,46%),1fr));gap:10px;padding:0 14px 14px}

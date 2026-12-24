@@ -140,7 +140,7 @@
 }
 :root[data-tint="facebook"][data-theme="light"] {
   --cv: #f2f4f7; --sf: white; --sf2: #e2e5e9; --ln: #dddfe2;
-  --tx: #080809; --md: #65686c; --ft: #65686c;
+  --tx: #080809; --md: #626569; --ft: #65686c;
 }
 :root[data-tint="facebook"][data-theme="dark"][data-site-theme="dark"] {
   --cv: var(--site-background); --sf: var(--site-surface,var(--md-dark-surface));
@@ -789,14 +789,6 @@ body,
   0% { transform: translateX(-100%); }
   100% { transform: translateX(263%); }
 }
-.progress-note {
-  margin: 7px 0 0;
-  color: rgba(255, 255, 255, 0.7);
-  font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1.3;
-  font-weight: 500;
-}
 
 /* Keep the control stack together directly below the media. */
 .quality { flex: none; display: flex; flex-direction: column; gap: 7px; }
@@ -1007,6 +999,7 @@ body,
   cursor: pointer;
 }
 .link-btn:hover { color: var(--ach); }
+.link-btn[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 .link-accent { color: var(--ach); }
 .link-accent:hover { filter: brightness(1.15); }
 .btn-outline {

@@ -288,13 +288,17 @@ const postControls = (() => {
         button.title = downloadAll ? instagramText('Guardar toda la publicación en ZIP', 'Download all post media as ZIP') : instagramText('Descargar este archivo', 'Download current post media');
         button.setAttribute('aria-label', button.title);
         button.innerHTML = mediaDownloaderIcons.svg(downloadAll ? 'archive' : 'download');
+        // Instagram can replace the row mid-download. The new button takes over its progress.
+        const operationKey = 'post/' + shortcode + (downloadAll ? ':all' : ':single');
+        button.dataset.downloadOperationKey = operationKey;
+        restoreInlineDownloadProgress(button);
         button.addEventListener('click', async (event) => {
             event.preventDefault();
             event.stopPropagation();
             const selection = downloadAll ? null : await readStableSelection(() => readPostSelection(root));
             if (!root.isConnected || getPostShortcode(root) !== shortcode || selection && selection.shortcode !== shortcode) return;
             const target = { type: 'post', key: 'post/' + shortcode, shortcode, root };
-            downloadInlineMedia({ button, target, downloadAll, selection });
+            downloadInlineMedia({ button, target, downloadAll, selection, operationKey });
         });
         return button;
     }

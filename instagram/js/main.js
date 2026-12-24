@@ -145,6 +145,7 @@ const appState = {
         const ESC_EVENT_KEYS = ['Escape', 'C'];
         const DOWNLOAD_EVENT_KEYS = ['D'];
         const SELECT_EVENT_KEYS = ['S'];
+        const SELECT_ALL_EVENT_KEYS = ['A'];
         function setTheme() {
             const isDarkMode =
                 localStorage.getItem('igt') === null
@@ -347,6 +348,7 @@ const appState = {
             if (SELECT_EVENT_KEYS.includes(e.key) && !DISPLAY_CONTAINER.classList.contains('hide')) {
                 return toggleSelectMode();
             }
+            if (SELECT_ALL_EVENT_KEYS.includes(e.key)) handleSelectAll();
         });
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {

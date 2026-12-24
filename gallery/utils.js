@@ -1,6 +1,6 @@
 // @ts-check
 /** @type {(value: string) => string} */
-export const removeSpecialCharacters = (value) => value.replace(/[<>:"|?*]/g, '');
+export const removeSpecialCharacters = (value) => value.replace(/[<>:"|?*~]/g, '');
 
 /** @type {<T>(values: T[]) => T[]} */
 export const unique = (values) => [...new Set(values)];

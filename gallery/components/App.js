@@ -75,7 +75,9 @@ function AppWithoutErrorBoundary() {
 			if (!initialized.peek()) return;
 			syncTimer();
 			if (!document.hidden && !window.frameElement?.hidden) {
-				void loadImagesFromActiveTab({ live: liveScan.peek() && scanStatus.peek() === 'done' });
+				// Two live scans must not overlap: the second would find nothing new and discard the first.
+				if (liveScan.peek() && scanStatus.peek() === 'done') void tick();
+				else void loadImagesFromActiveTab();
 			}
 		}
 

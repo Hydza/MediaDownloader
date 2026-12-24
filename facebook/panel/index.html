@@ -96,8 +96,8 @@
             <!-- Overlay progress without displacing media controls. -->
             <div id="now-progress" class="preview-progress" hidden>
               <!-- The phase labels both the status and indeterminate progress bar. -->
-              <div class="progress-line" role="status">
-                <p id="now-progress-label" class="progress-label"></p>
+              <div class="progress-line">
+                <p id="now-progress-label" class="progress-label" role="status"></p>
                 <p id="now-progress-pct" class="progress-pct"></p>
               </div>
               <div class="progress-track" role="progressbar" aria-labelledby="now-progress-label">
@@ -135,6 +135,7 @@
           </div>
 
           <button id="now-download" class="btn-primary" type="button"></button>
+          <p id="now-error" class="playback-status" role="status" hidden></p>
 
           <div class="now-dest">
             <span id="now-dest" class="now-dest-text"></span>
@@ -404,6 +405,7 @@
       </nav>
     </div>
     <script src="../virtual-list.js"></script>
+    <script src="../error-messages.js"></script>
     <script type="module" src="library.js"></script>
   </body>
 </html>

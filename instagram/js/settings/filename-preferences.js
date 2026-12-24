@@ -72,6 +72,12 @@ const downloadFilenamePreferences = Object.freeze(
                 .trim();
         }
 
+        const MAX_NAME_LENGTH = 180;
+        // Never split an emoji, nor leave a trailing dot or space.
+        function truncate(text, length) {
+            return text.slice(0, Math.max(0, length)).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '');
+        }
+
         let templates = loadTemplates();
         let dateFormat = loadDateFormat();
 
@@ -81,13 +87,9 @@ const downloadFilenamePreferences = Object.freeze(
             },
             set(scope, template) {
                 if (!Object.values(DOWNLOAD_FILENAME_SCOPES).includes(scope)) return;
-                templates = { ...templates, [scope]: normalizeTemplate(scope, template) };
+                // Another tab may have saved the other scopes since this one loaded.
+                templates = { ...loadTemplates(), [scope]: normalizeTemplate(scope, template) };
                 saveTemplates(templates);
-                window.dispatchEvent(
-                    new CustomEvent('downloadFilenameTemplateChange', {
-                        detail: { scope, template: [...templates[scope]] },
-                    }),
-                );
             },
             reset(scope) {
                 this.set(scope, DEFAULT_DOWNLOAD_FILENAME_TEMPLATES[scope]);
@@ -103,7 +105,6 @@ const downloadFilenamePreferences = Object.freeze(
                 } catch (error) {
                     console.log(error);
                 }
-                window.dispatchEvent(new CustomEvent('downloadDateFormatChange', { detail: { dateFormat } }));
             },
             formatDate(timestamp) {
                 if (!timestamp) return '';
@@ -121,9 +122,14 @@ const downloadFilenamePreferences = Object.freeze(
             },
             format(scope, values) {
                 const parts = this.get(scope)
-                    .map((token) => cleanPart(values?.[token]))
-                    .filter(Boolean);
-                return (parts.join('_') || 'instagram_download').slice(0, 180).replace(/[. ]+$/g, '');
+                    .map((token) => ({ token, text: cleanPart(values?.[token]) }))
+                    .filter(({ text }) => text);
+                // Shorten a long title first: the ID and date tell files apart.
+                const title = parts.find(({ token }) => token === 'title');
+                const excess = parts.reduce((length, { text }) => length + text.length + 1, -1) - MAX_NAME_LENGTH;
+                if (title && excess > 0) title.text = truncate(title.text, title.text.length - excess);
+                const name = parts.map(({ text }) => text).filter(Boolean).join('_') || 'instagram_download';
+                return truncate(name, MAX_NAME_LENGTH);
             },
             formatMedia(scope, values) {
                 const mediaValues = { ...values };

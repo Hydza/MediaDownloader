@@ -16,7 +16,7 @@
     user-select: none;
     -webkit-user-select: none;
     transform: scale(1);
-    transition: opacity 150ms ease-out, transform 150ms ease-out;
+    transition: opacity 150ms ease-out, transform 150ms ease-out, visibility 150ms;
     color: rgb(var(--ig-primary-text, 38, 38, 38));
     background: rgb(var(--ig-primary-background, 255, 255, 255));
     box-shadow: 0 12px 44px rgb(0 0 0 / 22%), 0 2px 8px rgb(0 0 0 / 10%);
@@ -33,6 +33,7 @@
     transform: scale(0);
     pointer-events: none;
     opacity: 0.6;
+    visibility: hidden;
 }
 
 .md-ig-display-container.hide:dir(rtl) {
@@ -366,6 +367,7 @@
 .md-ig-display-container.md-ig-start.hide {transform-origin:15% bottom}
 .md-ig-download-button:focus-visible,.md-ig-display-container button:focus-visible,
 .md-ig-group-download-media button:focus-visible {outline:2px solid #8597ff;outline-offset:2px}
+.md-ig-display-container img.md-ig-media-item:focus-visible {outline:2px solid #8597ff;outline-offset:-2px}
 @media (max-width: 767px) {
     .md-ig-display-container, .md-ig-display-container.md-ig-start {
         bottom: 144px;
