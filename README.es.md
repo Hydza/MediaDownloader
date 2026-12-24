@@ -9,14 +9,14 @@
 Guarda carruseles de Instagram, vídeos de Facebook e imágenes de la web desde un solo panel.
 
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-4F46E5?style=flat-square)
-![Versión 1.0](https://img.shields.io/badge/Version-1.0-2563EB?style=flat-square)
+![Versión 1.0.1](https://img.shields.io/badge/Version-1.0.1-2563EB?style=flat-square)
 ![Chrome · Brave · Edge](https://img.shields.io/badge/Chrome%20%C2%B7%20Brave%20%C2%B7%20Edge-334155?style=flat-square)
 [![Licencia MIT](https://img.shields.io/badge/License-MIT-0F766E?style=flat-square)](LICENSE)
 [![100% Local · No Telemetry](https://img.shields.io/badge/100%25%20Local%20%C2%B7%20No%20Telemetry-16724B?style=flat-square)](docs/PRIVACY.html)
 
 <img src="docs/screenshots/hero-panel.png" width="420" alt="Panel lateral de MediaDownloader con cinco de las seis fotos del carrusel seleccionadas y botones para descargarlas o guardar un ZIP">
 
-[**Descargar v1.0.0**](https://github.com/Hydza/MediaDownloader/releases/download/v1.0.0/MediaDownloader-v1.0.0.zip) · [Instalación](#instalación) · [Inicio rápido](#inicio-rápido)
+[**Descargar v1.0.1**](https://github.com/Hydza/MediaDownloader/releases/download/v1.0.1/MediaDownloader-v1.0.1.zip) · [Instalación](#instalación) · [Inicio rápido](#inicio-rápido)
 
 </div>
 
@@ -71,7 +71,7 @@ Usa Chrome, Brave o Edge de escritorio con Chromium 121 o posterior. La extensi�
 
 ### Desde GitHub Releases
 
-1. Abre la [versión v1.0.0](https://github.com/Hydza/MediaDownloader/releases/tag/v1.0.0) y descarga **MediaDownloader-v1.0.0.zip** desde **Assets**.
+1. Abre la [versión v1.0.1](https://github.com/Hydza/MediaDownloader/releases/tag/v1.0.1) y descarga **MediaDownloader-v1.0.1.zip** desde **Assets**.
 2. Extrae el ZIP en una carpeta permanente. Conserva esa carpeta mientras la extensión esté instalada.
 3. Escribe `chrome://extensions`, `brave://extensions` o `edge://extensions` en la barra de direcciones.
 4. Activa el **Modo de desarrollador**, pulsa **Cargar descomprimida** y selecciona la carpeta que contiene `manifest.json`.

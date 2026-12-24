@@ -9,14 +9,14 @@
 Save Instagram carousels, Facebook videos and images from web pages in one side panel.
 
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-4F46E5?style=flat-square)
-![Version 1.0](https://img.shields.io/badge/Version-1.0-2563EB?style=flat-square)
+![Version 1.0.1](https://img.shields.io/badge/Version-1.0.1-2563EB?style=flat-square)
 ![Chrome · Brave · Edge](https://img.shields.io/badge/Chrome%20%C2%B7%20Brave%20%C2%B7%20Edge-334155?style=flat-square)
 [![MIT License](https://img.shields.io/badge/License-MIT-0F766E?style=flat-square)](LICENSE)
 [![100% Local · No Telemetry](https://img.shields.io/badge/100%25%20Local%20%C2%B7%20No%20Telemetry-16724B?style=flat-square)](docs/PRIVACY.html)
 
 <img src="docs/screenshots/hero-panel.png" width="420" alt="MediaDownloader side panel with five of six carousel photos selected and controls to download them or save a ZIP">
 
-[**Download v1.0.0**](https://github.com/Hydza/MediaDownloader/releases/download/v1.0.0/MediaDownloader-v1.0.0.zip) · [Installation](#installation) · [Quick start](#quick-start)
+[**Download v1.0.1**](https://github.com/Hydza/MediaDownloader/releases/download/v1.0.1/MediaDownloader-v1.0.1.zip) · [Installation](#installation) · [Quick start](#quick-start)
 
 </div>
 
@@ -71,7 +71,7 @@ Use desktop Chrome, Brave or Edge based on Chromium 121 or later. All runtime de
 
 ### From GitHub Releases
 
-1. Open [Release v1.0.0](https://github.com/Hydza/MediaDownloader/releases/tag/v1.0.0) and download **MediaDownloader-v1.0.0.zip** under **Assets**.
+1. Open [Release v1.0.1](https://github.com/Hydza/MediaDownloader/releases/tag/v1.0.1) and download **MediaDownloader-v1.0.1.zip** under **Assets**.
 2. Extract the ZIP into a permanent folder. Keep the folder in place while the extension is installed.
 3. Open `chrome://extensions`, `brave://extensions` or `edge://extensions` in the address bar.
 4. Enable **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`.
