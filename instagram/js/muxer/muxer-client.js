@@ -4,6 +4,7 @@ const dashMuxerOrigin = new URL(dashMuxerUrl).origin;
 let dashMuxerFrame;
 let dashMuxerReadyPromise;
 let dashMuxerRequestId = 0;
+let dashMuxerIdleTimer;
 const dashMuxerRequests = new Map();
 
 function resetDashMuxer(error) {
@@ -14,6 +15,7 @@ function resetDashMuxer(error) {
 }
 
 function ensureDashMuxer() {
+    clearTimeout(dashMuxerIdleTimer);
     if (dashMuxerReadyPromise && dashMuxerFrame.isConnected) return dashMuxerReadyPromise;
     if (dashMuxerFrame) resetDashMuxer(new Error('Muxer disconnected'));
     const frame = document.createElement('iframe');
@@ -81,5 +83,10 @@ async function muxDashMedia(dash, onProgress) {
     } finally {
         clearTimeout(timer);
         dashMuxerRequests.delete(requestId);
+        // The frame keeps the MP4 library loaded. Release it once unused.
+        clearTimeout(dashMuxerIdleTimer);
+        dashMuxerIdleTimer = setTimeout(() => {
+            if (!dashMuxerRequests.size) resetDashMuxer();
+        }, 60000);
     }
 }

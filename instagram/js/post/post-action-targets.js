@@ -121,9 +121,12 @@ const postActionTargets = Object.freeze(
 
         function findPostTarget(root) {
             const candidates = new Map();
+            // Comment hearts share their ancestors. Check each container once.
+            const visited = new Set();
             for (const like of getPostActions(root).filter((action) => action.kind === 'like')) {
                 let container = like.button.parentElement;
-                while (container && container !== document.body && root.contains(container)) {
+                while (container && container !== document.body && !visited.has(container) && root.contains(container)) {
+                    visited.add(container);
                     const style = getComputedStyle(container);
                     // A grid may have a separate Save cell: never insert into it.
                     if (['grid', 'inline-grid'].includes(style.display)) break;

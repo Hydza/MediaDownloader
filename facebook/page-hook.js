@@ -502,14 +502,20 @@
     const total = Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
     return Number.isFinite(total) && (allowZero ? total >= 0 : total > 0) ? total : void 0;
   }
+  // Each nested `representations` list belongs to one video. Pair its tracks on
+  // their own so a clip never receives the audio of another one.
   function fromPrefetchReps(input) {
     if (!Array.isArray(input)) return [];
-    const reps = [];
+    const pairs = [];
+    const loose = [];
     for (const el of input) {
       const inner = el && typeof el === "object" ? el.representations : void 0;
-      if (Array.isArray(inner)) reps.push(...inner);
-      else reps.push(el);
+      if (Array.isArray(inner)) pairs.push(...prefetchLadder(inner));
+      else loose.push(el);
     }
+    return loose.length > 0 ? pairs.concat(prefetchLadder(loose)) : pairs;
+  }
+  function prefetchLadder(reps) {
     const parsed = [];
     for (const r of reps) {
       if (!r || typeof r !== "object") continue;
@@ -677,7 +683,6 @@
 
   var DIAG_EVENT_MAX = 400;
   var MAX_DATA_KEYS = 12;
-  var MAX_STRING = 200;
   var MAX_EV_NAME = 48;
   function createEventRing(max) {
     const events = [];
@@ -692,12 +697,6 @@
           events.shift();
           dropped += 1;
         }
-      },
-      /** Put already-drained events back at the front after a failed write, so the
-       *  retained trace keeps its order. Not re-bounded here: the next push trims, and
-       *  it trims the old end — which is the right one to lose. */
-      requeue(retained) {
-        events.unshift(...retained.slice(-max));
       },
       clear() {
         events.length = 0;
@@ -721,35 +720,15 @@
   function clampString(value, max) {
     return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
   }
-  function redactUrl(raw) {
-    if (typeof raw !== "string" || raw.length === 0) return "";
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return clampString(parsed.protocol + "…", 160);
-      // The origin is useful for diagnostics; paths, query tokens and fragments
-      // can identify a profile or grant access to a signed media URL.
-      return clampString(parsed.protocol + "//" + parsed.host + (parsed.pathname === "/" ? "/" : "/…"), 160);
-    } catch {
-      return raw.startsWith("/") ? "/…" : "[url]";
-    }
-  }
-  function diagnosticString(key, value) {
-    if (/^(?:url|src|video|audio)$/i.test(key)) return redactUrl(value);
-    if (/^(?:file|filename)$/i.test(key)) return "[file]";
-    if (/^(?:id|token|password|cookie|authorization|secret)$/i.test(key)) return "[redacted]";
-    return clampString(value.replace(/https?:\/\/[^\s"'<>)\]]+/g, (url) => redactUrl(url)), MAX_STRING);
-  }
+  // The log can be exported. Text never enters it: only sizes, times, states and flags.
   function clampData(raw) {
     if (raw == null) return void 0;
     const out = {};
     let keys = 0;
     for (const [key, value] of Object.entries(raw)) {
       if (keys >= MAX_DATA_KEYS) break;
-      if (value === void 0 || value === null) continue;
-      if (typeof value === "string") out[clampString(key, 32)] = diagnosticString(key, value);
-      else if (typeof value === "number" && Number.isFinite(value)) out[clampString(key, 32)] = value;
-      else if (typeof value === "boolean") out[clampString(key, 32)] = value;
-      else continue;
+      if (!Number.isFinite(value) && typeof value !== "boolean") continue;
+      out[clampString(key, 32)] = value;
       keys += 1;
     }
     return keys > 0 ? out : void 0;
@@ -760,17 +739,6 @@
     const clean = clampData(data);
     if (clean != null) event.data = clean;
     ring.push(event);
-  }
-  var EMBEDDED_URL = /https?:\/\/[^\s"'<>)\]]+/g;
-  function errorText(error) {
-    const redactEmbedded = (text) => clampString(text.replace(EMBEDDED_URL, (url) => redactUrl(url)), MAX_STRING);
-    if (error instanceof Error) return redactEmbedded(`${error.name}: ${error.message}`);
-    if (typeof error === "string") return redactEmbedded(error);
-    try {
-      return redactEmbedded(String(error));
-    } catch {
-      return "unknown error";
-    }
   }
   function diagLogDrain() {
     return ring.drain(context);
@@ -896,14 +864,6 @@
       flushDiag();
     }, 2e3);
   }
-  function onPageError(e) {
-    diagLog("pageError", { message: errorText(e.message), src: redactUrl(e.filename), line: e.lineno ?? 0 }, "warn");
-    scheduleDiagFlush();
-  }
-  function onPageRejection(e) {
-    diagLog("pageRejection", { reason: errorText(e.reason) }, "warn");
-    scheduleDiagFlush();
-  }
   function post(items) {
     for (let i = 0; i < items.length; i += MAX_ITEMS_PER_MESSAGE) {
       window.postMessage({ __vpData: true, items: items.slice(i, i + MAX_ITEMS_PER_MESSAGE) }, "*");
@@ -992,9 +952,11 @@
     return mediaSourceFromLocation(location.pathname, location.search);
   }
   var VIDEO_KEY_SET = new Set(VIDEO_KEYS);
+  var harvestTruncated = false;
   function harvest(obj, source, out, now, depth = 0, inheritedStoryId, inheritedThumb) {
     if (!obj || out.full) return;
     if (depth > 48) {
+      harvestTruncated = true;
       diagBump("harvestDepthExceeded");
       return;
     }
@@ -1072,7 +1034,19 @@
   }
   var SCAN_YIELD_EVERY = 64;
   var yieldToPlayer = () => new Promise((resolve) => setTimeout(resolve, 0));
-  async function processScan(text, source, label) {
+  // Captures wait for the tab to be shown again. Dropping them would lose media
+  // that Facebook only sends once.
+  function whenVisible() {
+    if (!document.hidden) return Promise.resolve();
+    return new Promise((resolve) => {
+      document.addEventListener("visibilitychange", function shown() {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", shown);
+        resolve();
+      });
+    });
+  }
+  async function processScan(text, source) {
     const out = dedupeCollector(
       createBoundedCollector({
         maxItems: 2500,
@@ -1083,17 +1057,23 @@
     const now = Date.now();
     const MAX_JSON_LINE = 16 * 1024 * 1024;
     let sinceYield = 0;
+    // Text that harvest() did not cover. Parsed lines need no second pass.
+    const unread = [];
     for (const line of text.split("\n")) {
       if (++sinceYield >= SCAN_YIELD_EVERY) {
         sinceYield = 0;
         await yieldToPlayer();
-        if (document.hidden) return;
+        await whenVisible();
       }
       if (out.full) break;
       // Strip the JSON response guard as text; never execute the response.
       const s = line.trim().replace(/^for\s*\(\s*;\s*;\s*\)\s*;\s*/, "");
-      if (s.length < 2 || (s[0] !== "{" && s[0] !== "[")) continue;
+      if (s.length < 2 || (s[0] !== "{" && s[0] !== "[")) {
+        unread.push(line);
+        continue;
+      }
       if (s.length > MAX_JSON_LINE) {
+        unread.push(line);
         diagBump("jsonLineTooLarge");
         for (const pair of extractPrefetchPairs(s)) {
           if (out.full) break;
@@ -1101,27 +1081,31 @@
         }
         continue;
       }
+      harvestTruncated = false;
       try {
         harvest(JSON.parse(s), source, out, now);
       } catch {
+        harvestTruncated = true;
         diagBump("jsonLineParseError");
       }
+      if (harvestTruncated) unread.push(line);
     }
-    for (const url of extractUrlsByKey(text)) {
+    const rest = unread.join("\n");
+    for (const url of extractUrlsByKey(rest)) {
       if (++sinceYield >= SCAN_YIELD_EVERY) {
         sinceYield = 0;
         await yieldToPlayer();
-        if (document.hidden) return;
+        await whenVisible();
       }
       if (out.full) break;
       out.add(makeItem(url, "video", source, "graphql", now));
     }
     const seenMpd = new Set();
-    for (const raw of extractStringsByKey(text)) {
+    for (const raw of extractStringsByKey(rest)) {
       if (++sinceYield >= SCAN_YIELD_EVERY) {
         sinceYield = 0;
         await yieldToPlayer();
-        if (document.hidden) return;
+        await whenVisible();
       }
       if (out.full) break;
       const xml = decodeMpd(raw);
@@ -1143,13 +1127,11 @@
       if (item.audioUrl != null) withAudio += 1;
     }
     diagLog("graphql", {
-      q: label ?? "unknown",
       bytes: text.length,
       items: out.items.length,
       videos,
       withAudio,
-      capped: out.full,
-      source
+      capped: out.full
     });
     post(out.items);
   }
@@ -1167,15 +1149,15 @@
     }
     return false;
   }
-  function scanText(text, source, keep = false, label) {
-    if (document.hidden || !text || text.length < 20) return;
+  function scanText(text, source, keep = false) {
+    if (!text || text.length < 20) return;
     if (text.length > MAX_BODY_BYTES) {
       diagBump("graphqlBodyTooLarge");
-      diagLog("graphqlDropped", { q: label ?? "unknown", bytes: text.length, why: "bodyTooLarge" }, "warn");
+      diagLog("graphqlDropped", { bytes: text.length }, "warn");
       return;
     }
     if (!containsFbcdnUrl(text)) return;
-    scanQueue.push({ text, source, keep, label });
+    scanQueue.push({ text, source, keep });
     const droppedJobs = trimQueueToBudget({
       queue: scanQueue,
       maxItems: SCAN_QUEUE_MAX,
@@ -1185,7 +1167,7 @@
     });
     for (const dropped of droppedJobs) {
       diagBump("scanQueueEvicted");
-      diagLog("graphqlDropped", { q: dropped.label ?? "unknown", bytes: dropped.text.length, why: "queueEvicted" }, "warn");
+      diagLog("graphqlDropped", { bytes: dropped.text.length, queueFull: true }, "warn");
     }
     if (!draining) {
       draining = true;
@@ -1193,30 +1175,21 @@
     }
   }
   async function drainScans() {
+    await whenVisible();
     const job = scanQueue.shift();
     if (job === void 0) {
       draining = false;
       return;
     }
     try {
-      await processScan(job.text, job.source, job.label);
-    } catch (error) {
-      diagLog("scanFailed", { q: job.label ?? "unknown", error: errorText(error) }, "error");
+      await processScan(job.text, job.source);
+    } catch {
+      diagLog("scanFailed", null, "error");
     }
     job.text = "";
     flushDiag();
     if (scanQueue.length) setTimeout(drainScans, 0);
     else draining = false;
-  }
-  function friendlyName(init) {
-    try {
-      const body = init?.body;
-      const text = typeof body === "string" ? body : body instanceof URLSearchParams ? body.toString() : void 0;
-      if (text == null) return void 0;
-      return /fb_api_req_friendly_name=([A-Za-z0-9_]{1,64})/.exec(text)?.[1];
-    } catch {
-      return void 0;
-    }
   }
   var origFetch = window.fetch;
   var hookedFetch = function(...args) {
@@ -1226,19 +1199,17 @@
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (!document.hidden && url && url.includes("/api/graphql")) {
         const source = pageSource();
-        const label = friendlyName(args[1]);
         p.then(async (res) => {
-          if (document.hidden) return "";
-          if (!res.ok) diagLog("graphqlHttp", { q: label ?? "unknown", status: res.status }, "warn");
+          if (!res.ok) diagLog("graphqlHttp", { status: res.status }, "warn");
           const result = await readClonedResponseTextLimited(res, MAX_BODY_BYTES);
           if (!result.ok) {
             diagBump("graphqlBodyTooLarge");
-            diagLog("graphqlDropped", { q: label ?? "unknown", why: "bodyTooLarge" }, "warn");
+            diagLog("graphqlDropped", null, "warn");
             return "";
           }
           return result.text;
-        }).then((text) => scanText(text, source, false, label)).catch((error) => {
-          diagLog("graphqlFailed", { q: label ?? "unknown", error: errorText(error) }, "warn");
+        }).then((text) => scanText(text, source)).catch(() => {
+          diagLog("graphqlFailed", null, "warn");
         });
       }
     } catch {
@@ -1248,7 +1219,7 @@
   var origOpen = XMLHttpRequest.prototype.open;
   var hookedOpen = function(_method, url) {
     const self = this;
-    self.__vpUrl = String(url);
+    self.__vpUrl = document.hidden ? "" : String(url);
     self.__vpSource = pageSource();
     if (!self.__vpHooked) {
       self.__vpHooked = true;
@@ -1256,8 +1227,8 @@
         "load",
         function() {
           try {
-            if (!document.hidden && this.__vpUrl?.includes("/api/graphql") && typeof this.responseText === "string") {
-              scanText(this.responseText, this.__vpSource ?? "video", false, "xhr");
+            if (this.__vpUrl?.includes("/api/graphql") && typeof this.responseText === "string") {
+              scanText(this.responseText, this.__vpSource ?? "video");
             }
           } catch {
           }
@@ -1269,25 +1240,16 @@
   if (!alreadyHooked) {
     const notifyNav = function() {
       try {
-        const url = redactUrl(location.href);
-        if (url !== lastLoggedNav) {
-          lastLoggedNav = url;
-          diagLog("nav", { url });
-          scheduleDiagFlush();
-        }
         window.postMessage({ __vpData: true, nav: true }, "*");
       } catch {
       }
     };
     document.documentElement.setAttribute(HOOK_ALIVE_ATTR, "1");
     setDiagContext("hook");
-    diagLog("hookReady", { url: redactUrl(location.href) });
+    diagLog("hookReady");
     scheduleDiagFlush();
-    window.addEventListener("error", onPageError);
-    window.addEventListener("unhandledrejection", onPageRejection);
     window.fetch = hookedFetch;
     XMLHttpRequest.prototype.open = hookedOpen;
-    let lastLoggedNav;
     for (const name of ["pushState", "replaceState"]) {
       const original = history[name];
       history[name] = function(...args) {
@@ -1304,6 +1266,8 @@
       documentScanRunning = true;
       try {
         const budget = createTextBudget(MAX_BODY_BYTES);
+        // Mark scripts only when their text reaches the queue.
+        const read = [];
         const scripts = document.querySelectorAll("script");
         for (let i = 0; i < scripts.length; i += 1) {
           if (document.hidden) return;
@@ -1316,23 +1280,24 @@
                 break;
               }
             }
-            scannedScripts.add(node);
+            read.push(node);
           }
           if (i > 0 && i % 32 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
         }
+        for (const node of read) scannedScripts.add(node);
         const text = budget.value();
-        if (text) scanText(text, pageSource(), true, "document");
-      } catch (error) {
-        diagLog("documentScanFailed", { error: errorText(error) }, "error");
+        if (text) scanText(text, pageSource(), true);
+      } catch {
+        diagLog("documentScanFailed", null, "error");
       } finally {
         documentScanRunning = false;
       }
     }
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) scanQueue.length = 0;
-      else void scanDocument();
+      if (!document.hidden) void scanDocument();
     });
     void scanDocument();
+    document.addEventListener("DOMContentLoaded", () => void scanDocument());
     window.addEventListener("load", () => {
       void scanDocument();
       window.setTimeout(() => void scanDocument(), 2500);

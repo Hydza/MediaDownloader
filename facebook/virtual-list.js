@@ -84,7 +84,14 @@ globalThis.createMediaDownloaderList = function createMediaDownloaderList(list, 
   document.addEventListener('visibilitychange', paint);
   return {
     set(data, render, reset = false) {
-      const scroll = reset ? 0 : list.scrollTop;
+      let scroll = reset ? 0 : list.scrollTop;
+      // New files enter above the ones on screen. Keep the first visible card in place.
+      if (scroll > 0 && step) {
+        const row = Math.floor(scroll / step);
+        const anchor = items[row * columns]?.id;
+        const moved = anchor == null ? -1 : data.findIndex(item => item.id === anchor);
+        if (moved >= 0) scroll += (Math.floor(moved / columns) - row) * step;
+      }
       release();
       items = data;
       renderItem = render;

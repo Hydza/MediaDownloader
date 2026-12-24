@@ -97,7 +97,7 @@ Sigue los pasos 3 a 5 y selecciona la carpeta clonada `MediaDownloader`. No hace
 | --- | --- | --- |
 | Pestaña activa de Facebook | `Alt+Shift+D` | Descarga el contenido en reproducción. Si el navegador no ha asignado el comando, revisa los atajos de las extensiones. |
 | Biblioteca de Facebook | Flechas · `S` · `D` · `Q` | Mover el foco, marcar o desmarcar una tarjeta, descargar la tarjeta enfocada o guardar la selección. Puedes cambiar estos atajos. |
-| Página de Instagram | `Mayús+D` · `Mayús+S` · `Esc` | Accionar el botón de descarga, alternar el modo de selección en el visor abierto o cerrarlo. |
+| Página de Instagram | `Mayús+D` · `Mayús+S` · `Mayús+A` · `Esc` | Accionar el botón de descarga, alternar el modo de selección en el visor abierto, marcar o desmarcar todo durante la selección, o cerrar el visor. |
 | Galería | `Mayús+clic` · `Espacio` · `Intro` | Seleccionar un rango, marcar o desmarcar la imagen enfocada o ampliarla. |
 | Galería | `Ctrl+A` · `Esc` · `Ctrl+Intro` | Seleccionar las imágenes visibles, desmarcar la selección o iniciar la descarga. |
 

@@ -49,7 +49,7 @@ chrome.storage.local.onChanged.addListener(changes => {
 });
 void control('status');
 
-// Export numeric measurements only. The original Facebook log can also
+// Export numeric measurements only. Logs from earlier versions can also
 // contain URLs, filenames and free-form error descriptions.
 function measurements(data) {
     return Object.fromEntries(Object.entries(data ?? {}).filter(([key, value]) =>
@@ -60,8 +60,13 @@ byId('facebook-log').onclick = async () => {
         // Include the worker's pending batch even when exporting immediately after an error.
         const result = await chrome.runtime.sendMessage({ type: globalThis.mdMessages.FB_FLUSH_LOGS });
         if (!result?.ok) throw new Error();
-        const { diag_log: rows, diag_counters: counts } = await chrome.storage.local.get(['diag_log', 'diag_counters']);
-        const events = (Array.isArray(rows) ? rows : []).filter(row => Number.isFinite(row?.at) &&
+        const blocks = Array.from({ length: 16 }, (_, i) => 'diag_log_' + i);
+        const stored = await chrome.storage.local.get([...blocks, 'diag_log', 'diag_log_panel', 'diag_counters']);
+        // diag_log is the single list that earlier versions wrote.
+        const rows = [stored.diag_log, stored.diag_log_panel, ...blocks.map(key => stored[key]?.rows)]
+            .flatMap(list => Array.isArray(list) ? list : []).sort((a, b) => a?.at - b?.at);
+        const counts = stored.diag_counters;
+        const events = rows.filter(row => Number.isFinite(row?.at) &&
             ['worker', 'panel', 'hook', 'content', 'offscreen'].includes(row.ctx) && /^[\w .-]{1,48}$/.test(row.ev))
             .map(({ at, ctx, ev, lvl, data }) => ({
                 at, context: ctx, event: ev, level: ['warn', 'error'].includes(lvl) ? lvl : 'info', ...measurements(data),

@@ -13,14 +13,18 @@ export function expandTemplate(/** @type {string} */ template, /** @type {Templa
 
 /** Makes text safe as one file or folder name. */
 export function slugify(/** @type {string} */ text, max = 60) {
-	const clean = (/** @type {string} */ value) => value.trim().replace(/[. ]+$/, '');
+	const clean = (/** @type {string} */ value) => value.replace(/^[. ]+|[. ]+$/g, '');
+	// Chrome rejects the whole download if a name holds any of these, starts with
+	// a dot or carries invisible format characters.
 	let name = clean(
 		text
-			.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, ' ')
+			.replace(/[\p{Cf}\p{Noncharacter_Code_Point}]/gu, '')
+			.replace(/[<>:"/\\|?*~\p{Cc}]/gu, ' ')
 			.replace(/\s+/g, ' ')
 	);
-	if (name.length > max) name = clean(name.slice(0, max));
-	return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? `_${name}` : name;
+	// Do not cut an emoji in half.
+	if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = `_${name}`;
+	return name.length > max ? clean(name.slice(0, max).replace(/[\ud800-\udbff]$/, '')) : name;
 }
 
 /** Cleans every part of a folder path and drops the empty ones. */
@@ -85,11 +89,10 @@ function domainOf(/** @type {string} */ url) {
  */
 export function planNames(
 	/** @type {string[]} */ urls,
-	/** @type {{ folder: string, rename: string, page: { title: string, url: string }, names?: Map<string, string>, now?: Date, total?: number }} */ {
+	/** @type {{ folder: string, rename: string, page: { title: string, url: string }, now?: Date, total?: number }} */ {
 		folder,
 		rename,
 		page,
-		names,
 		now = new Date(),
 		total = urls.length,
 	}
@@ -105,8 +108,8 @@ export function planNames(
 			const n = String(index + 1).padStart(width, '0');
 			if (!template) return { url, name: '' };
 			if (!hasTemplate(template)) return { url, name: `${slugify(template, 120)}${n}` };
-			const name = slugify(names?.get(url) ?? originalName(url), 120);
-			const expanded = slugify(expandTemplate(template, { ...base, n, name }), 120).replace(/^[-_ ]+/, '');
+			const name = slugify(originalName(url), 120);
+			const expanded = slugify(expandTemplate(template, { ...base, n, name }), 120).replace(/^[-_. ]+/, '');
 			return { url, name: expanded || n };
 		}),
 	};

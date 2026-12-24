@@ -64,28 +64,9 @@ const messageVideo = (() => {
         };
     }
 
-    function showNotice(text, action, run, dismissible = false) {
+    function showNotice(...options) {
         notice?.remove();
-        notice = document.createElement('div');
-        notice.className = 'md-ig-video-notice';
-        notice.setAttribute('role', 'status');
-        notice.append(text);
-        const control = document.createElement('button');
-        control.type = 'button';
-        control.textContent = action || instagramText('Cerrar', 'Close');
-        control.onclick = () => {
-            notice.remove();
-            run?.();
-        };
-        notice.append(control);
-        if (dismissible) {
-            const close = document.createElement('button');
-            close.setAttribute('aria-label', instagramText('Cerrar', 'Close'));
-            close.innerHTML = mediaDownloaderIcons.svg('close');
-            close.onclick = () => notice.remove();
-            notice.append(close);
-        }
-        document.body.append(notice);
+        notice = createInstagramNotice(...options);
     }
 
     // Only after an explicit second click, save the visible player's own tracks.
@@ -232,7 +213,9 @@ const messageVideo = (() => {
             if (!matches(item)) throw new DOMException('Attachment changed', 'AbortError');
             const done = mdTrace.time('dm.file', { blob: url.startsWith('blob:') });
             try {
-                const file = await fetchProgressiveMediaBlob(url, progress, { signal: session.controller.signal, requireComplete: true });
+                // Only a page-owned URL depends on the viewer staying open.
+                const signal = url.startsWith('blob:') ? session.controller.signal : undefined;
+                const file = await fetchProgressiveMediaBlob(url, progress, { signal, requireComplete: true });
                 // Reject broken temporary URLs, posters and raw stream fragments.
                 const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
                 if (head.length < 12 || /^(image|text|audio)\//i.test(file.type)) {

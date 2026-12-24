@@ -205,7 +205,7 @@ function instagramRequestMessage(error, text) {
         'No se encontraron archivos para descargar. Espera a que aparezca la foto o el video y vuelve a intentarlo.',
         'No downloadable files found. Wait for the photo or video to appear and try again.',
     );
-    if (error.code === 'SESSION_REQUIRED') return text(
+    if (error.code === 'SESSION_REQUIRED' || error.status === 401 || error.status === 403) return text(
         'Revisa tu sesión en Instagram y vuelve a intentarlo.',
         'Check your Instagram session and try again.',
     );
@@ -217,8 +217,58 @@ function instagramRequestMessage(error, text) {
         'Instagram rechazó la consulta (400). Abre el contenido en una pestaña nueva y vuelve a intentarlo.',
         'Instagram rejected the request (400). Open the content in a new tab and try again.',
     );
+    if (error.status === 429) return text(
+        'Instagram limitó las consultas. Espera unos minutos y vuelve a intentarlo.',
+        'Instagram is limiting requests. Wait a few minutes and try again.',
+    );
     if (error.name === 'TimeoutError') return text('Instagram tardó demasiado. Vuelve a intentarlo.', 'Instagram timed out. Try again.');
     return '';
+}
+
+function createInstagramNotice(text, action, run, dismissible = false) {
+    const notice = document.createElement('div');
+    notice.className = 'md-ig-video-notice';
+    notice.setAttribute('role', 'status');
+    notice.append(text);
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.textContent = action || instagramText('Cerrar', 'Close');
+    control.onclick = () => {
+        notice.remove();
+        run?.();
+    };
+    notice.append(control);
+    if (dismissible) {
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.setAttribute('aria-label', instagramText('Cerrar', 'Close'));
+        close.innerHTML = mediaDownloaderIcons.svg('close');
+        close.onclick = () => notice.remove();
+        notice.append(close);
+    }
+    document.body.append(notice);
+    return notice;
+}
+
+// A failed download must say so on the page, not only in a tooltip.
+let downloadNotice;
+function clearDownloadNotice() {
+    downloadNotice?.remove();
+    downloadNotice = null;
+}
+
+function showDownloadNotice(text) {
+    clearDownloadNotice();
+    downloadNotice = createInstagramNotice(text);
+}
+
+function reportDownloadFailure(error, text) {
+    // Message videos explain their own failure and offer an alternative.
+    if (error.name === 'AbortError' || error.code === 'MESSAGE_VIDEO_UNAVAILABLE' || !chrome.runtime?.id) return;
+    const known = text || instagramRequestMessage(error, instagramText);
+    if (known) console.debug('[MediaDownloader]', error.message);
+    else console.warn('[MediaDownloader]', error);
+    showDownloadNotice(known || instagramText('No se pudo descargar. Vuelve a intentarlo.', 'Could not download. Try again.'));
 }
 
 // Share the same eight metadata slots across posts, stories and highlights.
@@ -316,6 +366,9 @@ function resolveSelectedStoryMedia(data, selection) {
     const mediaByPoster = findMediaByRenderedUrl(data, selection.posterUrl);
     if (mediaByPoster) return mediaByPoster;
 
+    // A lone story needs no index, unless the player names a different file.
+    const named = selectedMediaId || [selection.sourceUrl, selection.posterUrl].some(url => getMediaCacheId(url));
+    if (!named && !data.partial && data.media.length === 1) return data.media[0];
     if (!selection.stable) return null;
 
     const index = Number(selection.index);
@@ -412,7 +465,7 @@ async function saveMediaFile(data, item, progress = () => {}) {
 
 async function downloadInlineMedia({ button, target, downloadAll, selection, operationKey = '' }) {
     if (button.disabled) return;
-    button.title = button.getAttribute('aria-label') || button.title;
+    clearDownloadNotice();
     const progress = percent => setInlineDownloadProgress(button, percent, operationKey);
     progress(0);
     try {
@@ -438,14 +491,8 @@ async function downloadInlineMedia({ button, target, downloadAll, selection, ope
             await saveMediaFile(data, item, progress);
         }
     } catch (error) {
-        if (error.name === 'AbortError' || error.code === 'MESSAGE_VIDEO_UNAVAILABLE') return;
-        const message = target.type === 'message'
-            ? instagramText('No se pudo guardar el adjunto. Ábrelo y vuelve a intentarlo.', 'Could not save the attachment. Open it and try again.')
-            : instagramRequestMessage(error, instagramText);
-        if (message) {
-            button.title = message;
-            console.debug('[MediaDownloader]', error.message);
-        } else console.warn('[MediaDownloader]', error);
+        reportDownloadFailure(error, target.type === 'message' &&
+            instagramText('No se pudo guardar el adjunto. Ábrelo y vuelve a intentarlo.', 'Could not save the attachment. Open it and try again.'));
     } finally {
         setTimeout(() => resetInlineDownloadProgress(button, operationKey), 300);
     }
@@ -473,7 +520,10 @@ function updateSelectedMedia() {
     }
     updateButtonVisibility();
     DISPLAY_CONTAINER.querySelectorAll('.md-ig-media-item').forEach((media, index) => {
-        media.parentElement.querySelector('.overlay').classList.toggle('checked', appState.selected.has(index));
+        const checked = appState.selected.has(index);
+        media.parentElement.querySelector('.overlay').classList.toggle('checked', checked);
+        if (!appState.isSelecting) media.removeAttribute('aria-pressed');
+        else if (!(media instanceof HTMLVideoElement)) media.setAttribute('aria-pressed', checked);
     });
 }
 

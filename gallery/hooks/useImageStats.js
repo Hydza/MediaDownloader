@@ -1,5 +1,5 @@
 // @ts-check
-import { useSignal } from '../html.js';
+import { language, useSignal } from '../html.js';
 import { extensionFor } from '../lib/naming.js';
 
 /**
@@ -94,7 +94,9 @@ async function fetchImageExtension(/** @type {string} */ url) {
 }
 
 // The default buffer holds 250 entries, so later images would report no size.
-if (typeof performance !== 'undefined') performance.setResourceTimingBufferSize?.(10000);
+performance.setResourceTimingBufferSize(10000);
+// Sizes are copied as each image loads. Without this, images past the limit would report none.
+performance.addEventListener('resourcetimingbufferfull', () => performance.clearResourceTimings());
 
 /** @returns {ImageSize | null} */
 export function getImageResourceSize(/** @type {HTMLImageElement} */ img) {
@@ -107,7 +109,7 @@ export function getImageResourceSize(/** @type {HTMLImageElement} */ img) {
 		const payload = url.slice(comma + 1);
 		try {
 			const bytes = /;\s*base64\s*$/i.test(url.slice(0, comma))
-				? atob(payload.includes('%') ? decodeURIComponent(payload) : payload).length
+				? Math.floor((payload.includes('%') ? decodeURIComponent(payload) : payload).replace(/=+$/, '').length * 3 / 4)
 				: new TextEncoder().encode(payload.replace(/%[a-f\d]{2}/gi, 'x')).length;
 			return { bytes, formatted: formatFileSize(bytes) };
 		} catch {
@@ -127,6 +129,6 @@ function formatFileSize(/** @type {number} */ bytes) {
 
 	const units = ['KB', 'MB', 'GB'];
 	const i = Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024)) - 1);
-	const size = (bytes / Math.pow(1024, i + 1)).toFixed(1);
-	return `${size.endsWith('.0') ? size.slice(0, -2) : size}${units[i]}`;
+	const size = (bytes / Math.pow(1024, i + 1)).toLocaleString(language, { maximumFractionDigits: 1, useGrouping: false });
+	return size + units[i];
 }

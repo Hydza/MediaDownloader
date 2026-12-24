@@ -20,24 +20,47 @@ export function showDownloadError(/** @type {string} */ message) {
 	errorTimer = setTimeout(() => (downloadError.value = ''), 8000);
 }
 
-/** Names each download from the Subfolder and Rename fields; `names` gives `{name}` for images without a useful URL. */
-const planDownloads = (/** @type {string[]} */ urls, /** @type {Map<string, string> | undefined} */ names) =>
-	planNames(urls, { folder: folderName.value, rename: newFileName.value, page: activePage.value, names });
+/** Names each download from the Subfolder and Rename fields. */
+const planDownloads = (/** @type {string[]} */ urls) =>
+	planNames(urls, { folder: folderName.value, rename: newFileName.value, page: activePage.value });
 
-export async function downloadImages(/** @type {string[]} */ imagesToDownload, /** @type {Map<string, string> | undefined} */ names) {
+// Chrome limits a message to 64 MiB and embedded images travel inside it.
+const maxMessageLength = 32 * 1024 ** 2;
+
+/** @type {<Item extends { url: string }>(items: Item[]) => Item[][]} */
+function splitIntoMessages(items) {
+	const batches = [];
+	let length = Infinity;
+	for (const item of items) {
+		if (length + item.url.length > maxMessageLength) {
+			batches.push([]);
+			length = 0;
+		}
+		batches.at(-1).push(item);
+		length += item.url.length;
+	}
+	return batches;
+}
+
+export async function downloadImages(/** @type {string[]} */ imagesToDownload) {
 	downloadError.value = '';
 	clearTimeout(errorTimer);
 	downloadNotice.value = '';
 	try {
-		const { folder, items } = planDownloads(imagesToDownload, names);
-		const result = await chrome.runtime.sendMessage({ type: globalThis.mdMessages.GALLERY_DOWNLOAD, folder, items });
-		if (!result || typeof result.failed !== 'number') throw new Error('Missing download response');
-		if (result.failed > 0) {
-			showDownloadError(t(`Fallaron ${result.failed} de ${imagesToDownload.length} descargas.`,
-				`${result.failed} of ${imagesToDownload.length} downloads failed.`));
+		const { folder, items } = planDownloads(imagesToDownload);
+		let started = 0, failed = 0;
+		for (const batch of splitIntoMessages(items)) {
+			const result = await chrome.runtime.sendMessage({ type: globalThis.mdMessages.GALLERY_DOWNLOAD, folder, items: batch });
+			if (!result || typeof result.failed !== 'number') throw new Error('Missing download response');
+			started += result.started;
+			failed += result.failed;
 		}
-		if (result.started > 0) {
-			downloadNotice.value = `✓ ${result.started} ${result.started === 1 ? t('descarga iniciada', 'download started') : t('descargas iniciadas', 'downloads started')}`;
+		if (failed > 0) {
+			showDownloadError(t(`Descargas fallidas: ${failed} de ${items.length}.`,
+				`Failed downloads: ${failed} of ${items.length}.`));
+		}
+		if (started > 0) {
+			downloadNotice.value = `✓ ${started} ${started === 1 ? t('descarga iniciada', 'download started') : t('descargas iniciadas', 'downloads started')}`;
 			clearTimeout(noticeTimer);
 			noticeTimer = setTimeout(() => (downloadNotice.value = ''), 3000);
 		}
@@ -61,13 +84,13 @@ async function requestZipAccess(/** @type {string[]} */ urls) {
 /** Fetches the images and saves them as one stored ZIP file. */
 export async function downloadZip(
 	/** @type {string[]} */ urls,
-	/** @type {{ names?: Map<string, string>, onProgress?: (done: number, total: number) => void }} */ { names, onProgress } = {}
+	/** @type {{ onProgress?: (done: number, total: number) => void }} */ { onProgress } = {}
 ) {
 	downloadError.value = '';
 	clearTimeout(errorTimer);
 	downloadNotice.value = '';
 	// The active tab can change while the permission prompt is open or images are loading.
-	const { folder, items } = planDownloads(urls, names);
+	const { folder, items } = planDownloads(urls);
 	const zipName = `${slugify(activePage.value.title) || 'images'}-${formatDate(new Date())}.zip`;
 	if (!(await requestZipAccess(urls))) {
 		showDownloadError(t('Se necesita acceso a los sitios de origen para preparar el ZIP.', 'Access to the source sites is required to prepare the ZIP.'));
@@ -80,6 +103,8 @@ export async function downloadZip(
 	let done = 0;
 	let bytes = 0;
 	const controller = new AbortController();
+	// One server that never finishes must not hold the rest of the archive.
+	const deadline = 300_000;
 	const tooLarge = () => showDownloadError(t(
 		'El ZIP supera los 640 MiB. Divide la selección en varios archivos.',
 		'The ZIP exceeds 640 MiB. Split the selection into smaller archives.',
@@ -89,7 +114,8 @@ export async function downloadZip(
 		while (!controller.signal.aborted && next < items.length) {
 			const index = next++;
 			try {
-				const response = await fetch(items[index].url, { credentials: 'include', signal: controller.signal });
+				const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(deadline)]);
+				const response = await fetch(items[index].url, { credentials: 'include', signal });
 				if (!response.ok) throw new Error(`HTTP ${response.status}`);
 				// Expired links can return a login page with HTTP 200. Some image hosts omit the type.
 				const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
@@ -120,7 +146,7 @@ export async function downloadZip(
 		if (!blob) continue;
 		const { url, name } = items[index];
 		// A decoded URL segment may contain path separators.
-		const base = name || slugify(names?.get(url) || originalName(url), 120) || 'image';
+		const base = name || slugify(originalName(url), 120) || 'image';
 		const extension = extensionFor(url, blob.type);
 		files.push({ title: uniqueName(extension ? `${base}.${extension}` : base, taken), data: blob });
 	}

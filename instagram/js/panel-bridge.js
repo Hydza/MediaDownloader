@@ -34,8 +34,8 @@
         request.signal.throwIfAborted();
         if (currentMediaTarget()?.key !== target.key) throw new Error(t('Cambió la página. Vuelve a detectar.', 'The page changed. Scan again.'));
         if (!data?.media?.length) {
-            const error = failure ? instagramRequestMessage(failure, t) || failure.message
-                : t('Instagram no entregó archivos. Abre el contenido y vuelve a intentarlo.', 'Instagram returned no files. Open the media and try again.');
+            const error = failure && instagramRequestMessage(failure, t) ||
+                t('Instagram no entregó archivos. Abre el contenido y vuelve a intentarlo.', 'Instagram returned no files. Open the media and try again.');
             // The article can mount after a failed lookup. Keep the scan ID so
             // only this window can accept the first batch of rendered slides.
             if (target.type === 'post') snapshot = { token: crypto.randomUUID(), key: target.key, data: null };

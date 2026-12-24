@@ -136,6 +136,8 @@ const rescanWith = (/** @type {{ value: boolean }} */ option) => (/** @type {Eve
 function DimensionFilter(/** @type {{ dimension: keyof typeof dimensions }} */ { dimension }) {
 	const { min, max, minEnabled, maxEnabled } = dimensions[dimension];
 	const sliderRef = useRef(/** @type {import('/lib/nouislider.mjs').target | null} */ (null));
+	const minLabel = t(dimension === 'width' ? 'Ancho mínimo' : 'Alto mínimo', `Minimum ${dimension}`);
+	const maxLabel = t(dimension === 'width' ? 'Ancho máximo' : 'Alto máximo', `Maximum ${dimension}`);
 
 	useEffect(() => {
 		if (!sliderRef.current) return;
@@ -146,8 +148,8 @@ function DimensionFilter(/** @type {{ dimension: keyof typeof dimensions }} */ {
 			step: 10,
 			start: [min.value, max.value],
 			handleAttributes: [
-				{ 'aria-label': t(dimension === 'width' ? 'Ancho mínimo' : 'Alto mínimo', `Minimum ${dimension}`) },
-				{ 'aria-label': t(dimension === 'width' ? 'Ancho máximo' : 'Alto máximo', `Maximum ${dimension}`) },
+				{ 'aria-label': minLabel },
+				{ 'aria-label': maxLabel },
 			],
 		});
 		slider.on('update', (_values, _handle, [low, high]) => {
@@ -173,13 +175,13 @@ function DimensionFilter(/** @type {{ dimension: keyof typeof dimensions }} */ {
 			<td>
 				<label class="flex justify-end text-nowrap" title=${t('Valor mínimo', 'Minimum value')}>
 					<small>${min}px ≤</small>
-					<input type="checkbox" checked=${minEnabled} onChange=${setToCheckboxValue(minEnabled)} />
+					<input type="checkbox" aria-label="${minLabel}: ${min.value} px" checked=${minEnabled} onChange=${setToCheckboxValue(minEnabled)} />
 				</label>
 			</td>
 			<td class="px-4 py-1.5"><div ref=${sliderRef}></div></td>
 			<td>
 				<label class="flex text-nowrap" title=${t('Valor máximo', 'Maximum value')}>
-					<input type="checkbox" checked=${maxEnabled} onChange=${setToCheckboxValue(maxEnabled)} />
+					<input type="checkbox" aria-label="${maxLabel}: ${max.value} px" checked=${maxEnabled} onChange=${setToCheckboxValue(maxEnabled)} />
 					<small>≤ ${max}px</small>
 				</label>
 			</td>

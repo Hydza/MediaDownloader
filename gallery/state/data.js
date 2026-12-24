@@ -57,13 +57,30 @@ function storedSignal(/** @type {K} */ key) {
 		const value = Array.isArray(setting.value)
 			? setting.value.filter((url) => !url.startsWith('data:'))
 			: setting.value;
-		if (initialized.peek()) {
-			chrome.storage.local.set({ [key]: value }).catch((error) => console.warn('Could not save settings:', error));
-		}
+		if (!initialized.peek()) return;
+		unsavedSettings[key] = value;
+		saveTimer ||= window.setTimeout(saveSettings, 400);
 	});
 
 	return setting;
 }
+
+// Every write reaches the worker and the open Facebook and Instagram tabs.
+// Group keystrokes, slider steps and selection clicks.
+/** @type {Record<string, unknown>} */
+let unsavedSettings = {};
+let saveTimer = 0;
+function saveSettings() {
+	clearTimeout(saveTimer);
+	saveTimer = 0;
+	const changes = unsavedSettings;
+	unsavedSettings = {};
+	if (Object.keys(changes).length === 0) return;
+	chrome.storage.local.set(changes).catch((error) => console.warn('Could not save settings:', error));
+}
+// The floating window reads these settings right after a click outside this frame.
+window.addEventListener('blur', saveSettings);
+window.addEventListener('pagehide', saveSettings);
 
 export const initialized = signal(false);
 
@@ -203,6 +220,7 @@ const loading = new Map();
 const waiting = new Set();
 const imageInfoRevision = signal(0);
 let imageInfoRefreshPending = false;
+let imageInfoRefreshDelay = 50;
 
 const imagesByUrl = computed(() => {
 	imageInfoRevision.value;
@@ -276,10 +294,27 @@ export const imageLoaded = action((/** @type {string} */ url, /** @type {HTMLIma
 		imageInfoRefreshPending = true;
 		setTimeout(() => {
 			imageInfoRefreshPending = false;
+			const started = performance.now();
+			const before = matchingUrls.peek();
 			imageInfoRevision.value++;
-		}, 50);
+			keepSelectionVisible(before);
+			// Thousands of images take longer to filter. Leave the panel time to respond.
+			imageInfoRefreshDelay = Math.max(50, (performance.now() - started) * 9);
+		}, imageInfoRefreshDelay);
 	}
 });
+
+// Measuring can reveal a larger version of a selected image, or that it is only
+// a tracking pixel. The selection must follow what the gallery shows.
+function keepSelectionVisible(/** @type {Set<string>} */ before) {
+	const selection = selectedImages.peek();
+	if (selection.length === 0) return;
+	const after = matchingUrls.peek();
+	const left = (/** @type {string} */ url) => before.has(url) && !after.has(url);
+	if (!selection.some(left)) return;
+	const { replacements } = matching.peek();
+	selectedImages.value = unique(selection.flatMap((url) => left(url) ? replacements.get(url) ?? [] : url));
+}
 
 export const erroredImages = signal(/** @type {string[]} */ ([]));
 export const imageErrored = action((/** @type {string | undefined} */ url) => {
@@ -299,7 +334,9 @@ export const tab = signal('matching');
 const urlPattern = computed(() => {
 	let source = filterUrl.value.trim();
 	if (filterUrlMode.value === 'wildcard') {
-		source = source.replace(/([.^$[\]\\(){}|+-])/g, '\\$1').replace(/\*/g, '.*').replace(/\?/g, '.');
+		// The search is not anchored, so outer asterisks only slow it down.
+		source = source.replace(/^\*+|\*+$/g, '')
+			.replace(/([.^$[\]\\(){}|+-])/g, '\\$1').replace(/\*+/g, '.*').replace(/\?/g, '.');
 	}
 	try {
 		return new RegExp(source, 'i');
@@ -310,7 +347,10 @@ const urlPattern = computed(() => {
 
 export const invalidRegex = computed(() => filterUrlMode.value === 'regex' && urlPattern.value === null);
 
-export const matchingImages = computed(() => {
+// The payload of an embedded image is noise: any short word appears in it by chance.
+const searchable = (/** @type {string} */ url) => url.startsWith('data:') ? url.slice(0, url.indexOf(',') + 1) : url;
+
+const matching = computed(() => {
 	let filtered = onlyImagesFromLinks.value
 		? linkedImages.value
 		: allImages.value;
@@ -320,12 +360,12 @@ export const matchingImages = computed(() => {
 	if (filterValue && filterUrlMode.value === 'normal') {
 		const terms = filterValue.toLowerCase().split(/\s+/).filter((term) => term !== '-');
 		filtered = filtered.filter((url) => {
-			const lower = url.toLowerCase();
+			const lower = searchable(url).toLowerCase();
 			return terms.every((term) => term.startsWith('-') ? !lower.includes(term.slice(1)) : lower.includes(term));
 		});
 	} else if (filterValue && (filterUrlMode.value === 'wildcard' || filterUrlMode.value === 'regex')) {
 		const pattern = urlPattern.value;
-		filtered = pattern ? filtered.filter((url) => pattern.test(url)) : [];
+		filtered = pattern ? filtered.filter((url) => pattern.test(searchable(url))) : [];
 	}
 
 	const minWidth = filterMinWidthEnabled.value ? filterMinWidth.value : 0;
@@ -358,12 +398,10 @@ export const matchingImages = computed(() => {
 		const errors = new Set(erroredImages.value);
 		filtered = filtered.filter((url) => !errors.has(url));
 	}
-	if (onlyUniqueImages.value) {
-		filtered = deduplicateImages(filtered, imagesByUrl.value);
-	}
-
-	return filtered;
+	if (onlyUniqueImages.value) return deduplicateImages(filtered, imagesByUrl.value);
+	return { images: filtered, replacements: /** @type {Map<string, string>} */ (new Map()) };
 });
+export const matchingImages = computed(() => matching.value.images);
 
 const matchingUrls = computed(() => new Set(matchingImages.value));
 export const filteredOutImages = computed(() => {
@@ -431,6 +469,8 @@ const browserPageUrl = /^(about|chrome|chrome-extension|brave|edge|moz-extension
 let latestScan = 0;
 let previousPage = '';
 const maxLiveImages = 1000;
+// The side panel and a floating window can scan the same tab. Each keeps its own observer.
+const galleryId = crypto.randomUUID();
 // Keep converted blobs only while their contents are retained by the gallery.
 /** @type {Map<string, string>} */
 let blobDataUrls = new Map();
@@ -441,10 +481,12 @@ export function pauseLiveScan() {
 	const id = activePage.peek().tabId;
 	if (id == null) return;
 	void injectInAllFrames(id, {
-		func: () => {
-			const scope = /** @type {{ __mediaDownloaderDomChanges?: { stop: () => void } }} */ (globalThis);
-			scope.__mediaDownloaderDomChanges?.stop();
+		func: (/** @type {string} */ gallery) => {
+			const scope = /** @type {{ __mediaDownloaderScans?: Map<string, { stop: () => void }> }} */ (globalThis);
+			scope.__mediaDownloaderScans?.get(gallery)?.stop();
+			scope.__mediaDownloaderScans?.delete(gallery);
 		},
+		args: [galleryId],
 	}).catch(() => {});
 }
 
@@ -475,7 +517,8 @@ export async function loadImagesFromActiveTab(
 		}
 
 		const tabId = activeTab.id;
-		const page = `${tabId}:${url}`;
+		// Viewers such as `#slide-3` stay on the same page and keep the selection. `#/album/2` is another page.
+		const page = `${tabId}:${url.replace(/#(?![!/]).*$/, '')}`;
 		const pageIsNew = previousPage !== page;
 		if (previousPage && pageIsNew) clearImages();
 		previousPage = page;
@@ -485,6 +528,7 @@ export async function loadImagesFromActiveTab(
 		const results = await injectInAllFrames(tabId, {
 			func: findImages,
 			args: [{
+				gallery: galleryId,
 				onlyIfChanged: incremental,
 				watch: liveScan.peek() && !document.hidden && !window.frameElement?.hidden,
 				includeLoadedResources: includeLoadedResources.peek(),
@@ -495,13 +539,15 @@ export async function loadImagesFromActiveTab(
 
 		// Publish conversions only if this scan is still current when all frames finish.
 		const currentBlobs = new Map();
-		const messages = await Promise.all(results.map((message) => withBlobUrlsRead(tabId, message, currentBlobs)));
+		const messages = await Promise.all(results.map((message) => withBlobUrlsRead(tabId, message, currentBlobs, scanId)));
 		if (scanId !== latestScan) return;
 
 		batch(() => {
 			const onPage = messages.flatMap((message) => message.result?.allImages ?? []);
-			// Live scans keep images that left the page, so lazy galleries and carousels only grow, up to a cap
-			let found = unique([...(incremental ? scannedImages.peek() : []), ...onPage]);
+			// Live scans keep images that left the page, so lazy galleries and carousels only grow, up to a cap.
+			// A full scan of the same page still keeps the ones you chose.
+			let found = unique(incremental ? [...scannedImages.peek(), ...onPage]
+				: pageIsNew ? onPage : [...onPage, ...selectedImages.peek()]);
 			if (found.length > maxLiveImages) {
 				const keep = new Set([...onPage, ...selectedImages.peek()]);
 				const oldest = new Set(found.filter((url) => !keep.has(url)).slice(0, found.length - maxLiveImages));
@@ -561,10 +607,10 @@ function clearImages() {
 	blobDataUrls.clear();
 	batch(() => {
 		if (tab.peek() === 'selected') tab.value = 'matching';
-		scannedImages.value = [];
-		linkedImages.value = [];
-		erroredImages.value = [];
-		if (selectedImages.peek().length > 0) selectedImages.value = [];
+		// A new empty list would redraw an unsupported page on every tick.
+		for (const list of [scannedImages, linkedImages, erroredImages, selectedImages]) {
+			if (list.peek().length > 0) list.value = [];
+		}
 	});
 }
 
@@ -575,7 +621,8 @@ function clearImages() {
 async function withBlobUrlsRead(
 	/** @type {number} */ tabId,
 	/** @type {Message} */ message,
-	/** @type {Map<string, string>} */ currentBlobs
+	/** @type {Map<string, string>} */ currentBlobs,
+	/** @type {number} */ scanId
 ) {
 	const { result } = message;
 	if (!result) return message;
@@ -589,17 +636,19 @@ async function withBlobUrlsRead(
 		if (cached) currentBlobs.set(url, cached);
 		else unread.push(url);
 	}
-	if (unread.length > 0) {
+	// Small batches keep a page full of large blobs from being held in memory at once.
+	for (let start = 0; start < unread.length && scanId === latestScan; start += 8) {
+		const urls = unread.slice(start, start + 8);
 		const [injection] = await chrome.scripting
 			.executeScript({
 				target: { tabId, frameIds: [message.frameId] },
 				world: 'MAIN',
 				func: readBlobUrls,
-				args: [unread],
+				args: [urls],
 			})
 			.catch(() => []);
 		const dataUrls = Array.isArray(injection?.result) ? injection.result : [];
-		unread.forEach((url, index) => {
+		urls.forEach((url, index) => {
 			const dataUrl = dataUrls[index];
 			if (typeof dataUrl === 'string' && /^data:image\//i.test(dataUrl)) currentBlobs.set(url, dataUrl);
 		});

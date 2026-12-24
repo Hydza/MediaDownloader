@@ -94,11 +94,15 @@ function makeFilename(
 	/** @type {string} */ sourceFilename,
 	/** @type {string} */ mime = ''
 ) {
-	const source = slugify(sourceFilename.split(/[\\/]/).pop() ?? '', 120);
+	const source = slugify(sourceFilename.split(/[\\/]/).pop() ?? '', Infinity);
 	// An image extension in the name wins; `image.php` serving a PNG gets `.png` from the MIME type
 	const sourceExtension = source.match(/\.([a-z\d]{2,5})$/i)?.[1];
 	const extension = extensionFor(`https://x/${source}`, mime) || sourceExtension;
 	const suffix = extension ? `.${extension}` : '';
-	const filename = request.name ? `${request.name}${suffix}` : source || `image${suffix}`;
+	// Shorten the base alone, so a long name keeps its extension.
+	const original = sourceExtension
+		? `${slugify(source.slice(0, -sourceExtension.length - 1), 120) || 'image'}.${sourceExtension}`
+		: slugify(source, 120);
+	const filename = request.name ? `${request.name}${suffix}` : original || `image${suffix}`;
 	return request.folder ? `${request.folder}/${filename}` : filename;
 }

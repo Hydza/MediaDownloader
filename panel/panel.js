@@ -353,6 +353,9 @@ byId('save').onclick = () => instagram('SAVE');
 byId('zip').onclick = () => instagram('SAVE', true);
 
 byId('detach').onclick = async () => {
+    if (byId('facebook').contentDocument?.documentElement.dataset.bulk !== undefined && !confirm(t(
+        'Hay una descarga de Facebook en curso. Si separas la ventana, se detendrán los archivos pendientes. ¿Continuar?',
+        'A Facebook download is running. Moving the panel to a window stops the remaining files. Continue?'))) return;
     const url = new URL(chrome.runtime.getURL('panel/index.html'));
     url.searchParams.set('source', windowId);
     url.searchParams.set('view', selectedView);

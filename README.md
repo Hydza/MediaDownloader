@@ -97,7 +97,7 @@ Follow steps 3–5 above and select the cloned `MediaDownloader` folder. No pack
 | --- | --- | --- |
 | Active Facebook tab | `Alt+Shift+D` | Download the playing media. Check the browser’s extension shortcuts if this command is unassigned. |
 | Facebook library | Arrow keys · `S` · `D` · `Q` | Move focus, toggle a card, download the focused card or save selected items. These defaults are configurable. |
-| Instagram page | `Shift+D` · `Shift+S` · `Esc` | Activate the download button, toggle selection mode in the open viewer or close it. |
+| Instagram page | `Shift+D` · `Shift+S` · `Shift+A` · `Esc` | Activate the download button, toggle selection mode in the open viewer, select or clear everything while selecting, or close the viewer. |
 | Gallery | `Shift+click` · `Space` · `Enter` | Select a range, toggle the focused image or enlarge it. |
 | Gallery | `Ctrl+A` · `Esc` · `Ctrl+Enter` | Select visible images, clear the selection or start the download. |
 

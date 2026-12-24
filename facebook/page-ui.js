@@ -155,7 +155,7 @@
         ${iconButton('refresh','refresh',t('Actualizar','Refresh'))}${iconButton('settings','settings',settingsText)}${iconButton('close','close',close)}
       </header>
       <div class="tools" hidden><span id="count"></span><button id="all"></button></div>
-      <div id="rows"></div>
+      <div id="rows" role="list" aria-label="${t('Fotos y videos','Photos and videos')}"></div>
       <p id="message" role="status"></p>
       <footer hidden><button class="secondary" id="zip">${icon("archive")}${t('Guardar ZIP','Save as ZIP')}</button><button class="primary" id="save">${icon("download")}${downloadText}</button></footer>
     </section>
@@ -224,6 +224,8 @@
     const inView = new Set();
     const detector = () => globalThis.__mediaDownloaderFacebookContentInstance;
     let frame;
+    let navRetry;
+    let navDirty = false;
     let saveTimer;
     let writing = Promise.resolve();
     const listeners = new AbortController();
@@ -236,8 +238,12 @@
           }
         }
       }
-      if (previousUrl !== location.href || !navHost.isConnected || !host.isConnected ||
-          records.some(r => r.target === document.documentElement || r.target === document.body)) schedule();
+      if (previousUrl !== location.href ||
+          records.some(r => r.target === document.documentElement || r.target === document.body)) return schedule();
+      if (!controlsEnabled() || (host.isConnected && navHost.isConnected)) return;
+      // Views without a side menu never mount the row. Look for it once per second at most.
+      if (host.isConnected && navRetry) navDirty = true;
+      else schedule();
     });
     // Limit geometry and occlusion checks to intersecting elements. While
     // closed or hidden the picker releases its viewport observer and targets.
@@ -273,6 +279,7 @@
       observeMedia(document.body);
     }
     function closeList() {
+      const focused = list.contains(root.activeElement);
       stopWatching();
       revision++;
       viewport = null;
@@ -284,6 +291,7 @@
       refreshPending = false;
       list.hidden = true;
       trigger.setAttribute('aria-expanded', 'false');
+      if (focused) trigger.focus({preventScroll:true});
     }
     function scheduleRefresh() {
       if (list.hidden) return;
@@ -307,7 +315,6 @@
         resetStoryRetry();
         viewportKey = '';
         viewport = null;
-        modal.close();
         manualSelection = false;
         entries = [];
         rowList.set([]);
@@ -355,6 +362,11 @@
         if (row.nextElementSibling !== navHost) row.after(navHost);
         break;
       }
+      if (!navHost.isConnected) navRetry ??= setTimeout(() => {
+        navRetry = undefined;
+        if (navDirty) schedule();
+        navDirty = false;
+      }, 1000);
     }
     function schedule() {
       if (!document.hidden && !frame) frame = requestAnimationFrame(syncPage);
@@ -369,6 +381,7 @@
       host.remove();
       clearTimeout(saveTimer);
       clearTimeout(refreshTimer);
+      clearTimeout(navRetry);
       cancelAnimationFrame(frame);
       try {
         chrome.storage.onChanged.removeListener(changed);
@@ -387,27 +400,12 @@
       if (modal.open) reflect();
       schedule();
     };
-    // Translate worker errors at the UI boundary.
-    const errorMessages = new Map([
-      ['Could not prepare the ZIP.', 'No se pudo preparar el ZIP.'],
-      ['Invalid request.', 'Petición no válida.'],
-      ['Invalid settings.', 'Ajustes no válidos.'],
-      ['Enable the Facebook controls.', 'Activa los controles en Facebook.'],
-      ['Select at least one file.', 'Elige al menos un archivo.'],
-      ['The post changed. Refresh the list.', 'Cambió la publicación. Actualiza la lista.'],
-      ['Invalid selection.', 'Selección no válida.'],
-      ['Invalid link.', 'Enlace no válido.'],
-      ['Empty file. Refresh the post.', 'Archivo vacío. Actualiza la publicación.'],
-      ['Too many files for a ZIP archive.', 'Demasiados archivos para un ZIP.'],
-      ['The ZIP size limit was exceeded.', 'Se excedió el tamaño máximo del ZIP.'],
-      ['The ZIP directory is too large.', 'Directorio ZIP demasiado grande.'],
-    ]);
     async function send(name, data = {}) {
       const response = await chrome.runtime.sendMessage({ type:'MEDIADOWNLOADER_FB_PAGE_' + name, ...data });
       if (!response?.ok) {
         const error = response?.error;
         if (!error) throw new Error(t('Recarga Facebook.','Reload Facebook.'));
-        throw new Error(t(errorMessages.get(error) || error, error));
+        throw new Error(t(globalThis.mediaDownloaderFacebookError(error) || 'No se pudo completar la operación. Actualiza la publicación e inténtalo de nuevo.', error));
       }
       return response;
     }
@@ -550,6 +548,8 @@
     }
     function mediaRow(entry) {
       const {card} = entry;
+      const row = document.createElement('div');
+      row.setAttribute('role', 'listitem');
       const label = document.createElement('label');
       label.className = 'item';
       const check = document.createElement('input');
@@ -597,7 +597,8 @@
       save.onclick = () => download([check.value],false);
       label.append(check,thumb,copy,save);
       for (const el of label.querySelectorAll('input,select,button')) el.disabled = Boolean(busy);
-      return label;
+      row.append(label);
+      return row;
     }
     function sameCard(card, previous) {
       return card.key === previous.key && card.now === previous.now && card.thumb === previous.thumb &&
@@ -663,7 +664,7 @@
         }
         entries = cards.map(card => {
           const value = card.options.find(o => previous.has(o.id))?.id || card.preferred;
-          return {card, value, checked: manualSelection ? previous.has(value) : card.now};
+          return {id: card.key, card, value, checked: manualSelection ? previous.has(value) : card.now};
         });
         rowList.set(entries, mediaRow, !manualSelection);
         message.textContent = cards.length ? '' : waiting ? t('Buscando…','Looking for media…')
@@ -692,9 +693,21 @@
           message.textContent = t('Preparando ZIP…','Preparing ZIP…');
           await send('SAVE',{ids,zip,viewport:scope});
         } else {
+          // One unavailable file must not cancel the rest of the selection.
+          let failed = 0, reason;
           for (const [i,id] of ids.entries()) {
             if (current === revision) message.textContent = t('Guardando ','Saving ') + (i+1) + ' / ' + ids.length;
-            await send('SAVE',{ids:[id],viewport:scope});
+            try {
+              await send('SAVE',{ids:[id],viewport:scope});
+            } catch (error) {
+              if (!connected()) throw error;
+              failed++;
+              reason = error;
+            }
+          }
+          if (failed) {
+            if (ids.length > 1) reason.message = t('Fallaron ','Failed: ') + failed + ' / ' + ids.length + '. ' + reason.message;
+            throw reason;
           }
         }
         done({ submitted: true });
